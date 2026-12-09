@@ -15,14 +15,22 @@ publish = false
 jf-core = { path = "crates/jf-core" }
 jf-ai = { path = "crates/jf-ai" }
 jf-sources = { path = "crates/jf-sources" }
+jf-storage = { path = "crates/jf-storage" }
 jf-app = { path = "crates/jf-app" }
 
 # external
 async-trait = "0.1"
+futures-core = "0.3"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+tokio = { version = "1", features = ["rt", "time", "macros", "sync"] }
 toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

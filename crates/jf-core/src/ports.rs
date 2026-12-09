@@ -73,3 +73,43 @@ pub trait SecretStore: Send + Sync {
 #[derive(Debug, thiserror::Error)]
 #[error("secret store error: {0}")]
 pub struct SecretError(pub String);
+
+/// 内存安全存储：用于单元测试及开发调试（生产环境必须使用系统安全存储）。
+#[derive(Debug, Default)]
+pub struct InMemorySecretStore {
+    inner: std::sync::Mutex<std::collections::HashMap<String, String>>,
+}
+
+impl InMemorySecretStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl SecretStore for InMemorySecretStore {
+    fn get(&self, key: &str) -> Result<Option<String>, SecretError> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| SecretError("lock poisoned".into()))?;
+        Ok(guard.get(key).cloned())
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), SecretError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| SecretError("lock poisoned".into()))?;
+        guard.insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), SecretError> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| SecretError("lock poisoned".into()))?;
+        guard.remove(key);
+        Ok(())
+    }
+}

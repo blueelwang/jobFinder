@@ -1,9 +1,22 @@
-//! JobFinder AI 网关（PRD 4.1，ARCHITECTURE 第 6 节）。
-//!
-//! M0 阶段包含：服务商配置表、错误分类。协议适配器与提示词在 M1 实现。
+//! JobFinder AI 网关（PRD 4.1，SPEC-ai-gateway）。
 
+pub mod anthropic;
 pub mod error;
+pub mod gemini;
+pub mod openai_compat;
+pub mod provider;
 pub mod registry;
+pub mod sse;
+pub mod types;
 
-pub use error::AiErrorKind;
+pub use anthropic::AnthropicProvider;
+pub use error::{AiError, AiErrorKind};
+pub use gemini::GeminiProvider;
+pub use openai_compat::OpenAiCompatProvider;
+pub use provider::{
+    AiProvider, ChatStream, DEFAULT_TIMEOUT, TEST_CONNECTION_TIMEOUT, build_provider,
+};
 pub use registry::{Group, Priority, Protocol, ProviderInfo, Registry};
+pub use types::{
+    ChatChunk, ChatMessage, ChatRequest, ChatResponse, ModelOption, Role, TestResult, Usage,
+};

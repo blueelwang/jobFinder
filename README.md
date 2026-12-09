@@ -7,7 +7,7 @@
 JobFinder 是一款跨平台的求职助手桌面客户端。它从招聘平台聚合与你最匹配的职位，并借助 AI 结合你的简历做匹配度分析、简历诊断、岗位能力画像和能力测验，让你把时间花在**值得投的职位**上，补齐**真正欠缺的能力**。
 
 > [!NOTE]
-> 项目处于 **M0 项目骨架已完成** 阶段，接下来进入 M1（模型配置 + 简历档案 + 简历分析）。详细需求见 [产品文档 (PRD)](docs/PRD.md)，架构设计见 [技术方案](docs/ARCHITECTURE.md)。
+> 当前进度：**M0 项目骨架** 与 **M1 `ai-gateway`（模型配置向导、多服务商网关、本地存储与钥匙串）** 已完成，接下来进入 M1 的 `profile`（简历档案）与 `resume-review`（简历分析）。详细需求见 [产品文档 (PRD)](docs/PRD.md)，架构设计见 [技术方案](docs/ARCHITECTURE.md)。
 
 ## 核心功能
 
@@ -83,6 +83,7 @@ flowchart TD
 
 - [产品需求文档 (PRD)](docs/PRD.md)
 - [技术方案与架构设计](docs/ARCHITECTURE.md)
+- [模块规格：ai-gateway（模型配置与 AI 网关）](docs/SPEC-ai-gateway.md)
 
 ## 参与开发
 

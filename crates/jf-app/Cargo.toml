@@ -9,9 +9,17 @@ publish.workspace = true
 
 [dependencies]
 jf-ai.workspace = true
+jf-core.workspace = true
 jf-sources.workspace = true
+jf-storage.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio.workspace = true
+wiremock.workspace = true
 
 [lints]
 workspace = true

@@ -4,6 +4,7 @@
 //! 只包含领域模型、端口（trait）定义、用例与纯函数算法，
 //! 以保证可在任何平台（桌面 / 移动 / 命令行）复用。
 
+pub mod ai;
 pub mod domain;
 pub mod error;
 pub mod matching;

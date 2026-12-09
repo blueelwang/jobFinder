@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::types::ModelOption;
+
 const PROVIDERS_TOML: &str = include_str!("../providers.toml");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,14 +28,16 @@ pub enum Priority {
     P1,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderInfo {
     pub id: String,
     pub name: String,
+    pub description: String,
     pub group: Group,
     pub protocol: Protocol,
     pub base_url: String,
     pub console_url: String,
+    pub billing_url: String,
     #[serde(default)]
     pub key_prefix: Option<String>,
     #[serde(default)]
@@ -42,6 +46,10 @@ pub struct ProviderInfo {
     pub needs_overseas_network: bool,
     pub order: u32,
     pub priority: Priority,
+    #[serde(default)]
+    pub tutorial_steps: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<ModelOption>,
 }
 
 impl ProviderInfo {
@@ -57,6 +65,14 @@ impl ProviderInfo {
             Some(prefix) if !key.starts_with(prefix.as_str()) => Some("key.unexpected_prefix"),
             _ => None,
         }
+    }
+
+    /// 默认推荐模型（若无显式标记则回退第一项）。
+    pub fn recommended_model(&self) -> Option<&ModelOption> {
+        self.models
+            .iter()
+            .find(|m| m.recommended)
+            .or_else(|| self.models.first())
     }
 }
 
@@ -90,8 +106,23 @@ impl Registry {
             if !seen.insert(p.id.as_str()) {
                 return Err(RegistryError(format!("duplicate provider id: {}", p.id)));
             }
-            if !p.base_url.starts_with("https://") {
-                return Err(RegistryError(format!("{}: base_url must use https", p.id)));
+            for (field, url) in [
+                ("base_url", &p.base_url),
+                ("console_url", &p.console_url),
+                ("billing_url", &p.billing_url),
+            ] {
+                if !url.starts_with("https://") {
+                    return Err(RegistryError(format!("{}: {field} must use https", p.id)));
+                }
+            }
+            if p.description.trim().is_empty() {
+                return Err(RegistryError(format!("{}: description is empty", p.id)));
+            }
+            if p.tutorial_steps.is_empty() {
+                return Err(RegistryError(format!("{}: tutorial_steps is empty", p.id)));
+            }
+            if p.models.is_empty() {
+                return Err(RegistryError(format!("{}: models is empty", p.id)));
             }
         }
         Ok(Self {
@@ -118,9 +149,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_registry_loads() {
+    fn builtin_registry_loads_and_has_tutorials_and_models() {
         let r = Registry::builtin().expect("builtin providers.toml must be valid");
         assert!(r.all().len() >= 13);
+        for p in r.all() {
+            assert!(!p.description.is_empty(), "{} missing description", p.id);
+            assert!(!p.tutorial_steps.is_empty(), "{} missing tutorial", p.id);
+            assert!(
+                p.models.iter().any(|m| m.recommended),
+                "{} must have at least one recommended model",
+                p.id
+            );
+        }
     }
 
     #[test]
@@ -129,6 +169,14 @@ mod tests {
         let first = r.recommended().unwrap();
         assert_eq!(first.id, "deepseek");
         assert!(first.badges.iter().any(|b| b == "新手推荐"));
+        assert_eq!(first.recommended_model().unwrap().id, "deepseek-chat");
+    }
+
+    #[test]
+    fn volcengine_tutorial_mentions_endpoint_id() {
+        let r = Registry::builtin().unwrap();
+        let volc = r.get("volcengine").unwrap();
+        assert!(volc.tutorial_steps.iter().any(|s| s.contains("ep-")));
     }
 
     #[test]
@@ -186,34 +234,29 @@ mod tests {
 
     #[test]
     fn rejects_duplicates_and_plain_http() {
-        let dup = r#"
+        let base = r#"
             [[provider]]
             id = "a"
             name = "A"
+            description = "desc"
             group = "domestic"
             protocol = "openai_compat"
             base_url = "https://a"
             console_url = "https://a"
+            billing_url = "https://a"
             order = 1
             priority = "p0"
-            [[provider]]
-            id = "a"
-            name = "A2"
-            group = "domestic"
-            protocol = "openai_compat"
-            base_url = "https://a2"
-            console_url = "https://a2"
-            order = 2
-            priority = "p0"
+            tutorial_steps = ["step 1"]
+            [[provider.models]]
+            id = "m1"
+            name = "M1"
+            recommended = true
         "#;
-        assert!(Registry::from_toml(dup).is_err());
-        assert!(
-            Registry::from_toml(&dup.replace("https://a2", "http://a2").replace(
-                "id = \"a\"\n            name = \"A2\"",
-                "id = \"b\"\n            name = \"A2\""
-            ))
-            .is_err()
-        );
+        let dup = format!("{base}\n{base}");
+        assert!(Registry::from_toml(&dup).is_err());
+
+        let http = base.replace("https://a", "http://a");
+        assert!(Registry::from_toml(&http).is_err());
     }
 
     #[test]
@@ -224,7 +267,6 @@ mod tests {
         assert_eq!(ds.key_hint(""), Some("key.empty"));
         assert_eq!(ds.key_hint("sk-abc 123"), Some("key.contains_whitespace"));
         assert_eq!(ds.key_hint("abc123"), Some("key.unexpected_prefix"));
-        // 无前缀约束的服务商不提示前缀问题
         assert_eq!(r.get("zhipu").unwrap().key_hint("abc.def"), None);
     }
 }

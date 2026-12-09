@@ -1,163 +1,429 @@
-# AI 服务商配置表（PRD 4.1.1）
+# AI 服务商配置表（PRD 4.1.1，SPEC-ai-gateway 第 3.2 节）
 #
 # - 新增 OpenAI 兼容服务商只需在此追加一条，无需改代码。
 # - order 决定配置向导中的展示顺序；国内服务商排在国外之前；DeepSeek 固定第一（PRD MC-2）。
-# - base_url / console_url 以各服务商官方文档为准，变更时随应用版本更新。
+# - base_url / console_url / billing_url / 推荐模型以各服务商官方文档为准，随版本更新。
 # - key_prefix 仅用于本地格式提示（PRD MC-3），不做强校验。
-# - priority：p0 = MVP 必须，p1 = 首个正式版。
 
 [[provider]]
 id = "deepseek"
 name = "DeepSeek（深度求索）"
+description = "国产高性价比模型，充值门槛低、国内直连，适合第一次配置的新手"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://api.deepseek.com/v1"
 console_url = "https://platform.deepseek.com/api_keys"
+billing_url = "https://platform.deepseek.com/top_up"
 key_prefix = "sk-"
 badges = ["新手推荐", "国内直连", "中文能力强"]
 order = 1
 priority = "p0"
+tutorial_steps = [
+  "点击下方「去官网获取 API Key」，用手机号或微信登录 DeepSeek 开放平台",
+  "进入左侧「充值」页面，先充值少量余额（例如 10 元即可用很久）",
+  "进入左侧「API keys」，点击「创建 API key」，名称随便填（如 JobFinder）",
+  "立即复制生成的那串以 sk- 开头的密钥（关闭弹窗后无法再次查看），粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "deepseek-chat"
+  name = "DeepSeek-V3（日常主力）"
+  badges = ["推荐", "便宜", "中文强"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "deepseek-reasoner"
+  name = "DeepSeek-R1（深度思考）"
+  badges = ["推理强", "稍慢"]
+  estimated_cost_hint = "分析一次简历约 ¥0.03（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "bailian"
 name = "阿里云百炼（通义千问）"
+description = "阿里云官方大模型平台，服务稳定，新用户通常有免费试用额度"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-console_url = "https://bailian.console.aliyun.com/"
+console_url = "https://bailian.console.aliyun.com/?apiKey=1#/api-key"
+billing_url = "https://billing-cost.console.aliyun.com/"
 key_prefix = "sk-"
 badges = ["国内直连", "中文能力强"]
 order = 2
 priority = "p0"
+tutorial_steps = [
+  "点击下方「去官网获取 API Key」，登录阿里云账号并开通「百炼」服务",
+  "首次使用请确认已领取免费额度或账户有少量余额",
+  "在「API-KEY 管理」页面点击「创建我的 API-KEY」",
+  "复制以 sk- 开头的密钥，回到这里粘贴"
+]
+
+  [[provider.models]]
+  id = "qwen-plus"
+  name = "通义千问 Plus（均衡推荐）"
+  badges = ["推荐", "中文强", "稳定"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "qwen-turbo"
+  name = "通义千问 Turbo（轻量快速）"
+  badges = ["速度快", "便宜"]
+  estimated_cost_hint = "分析一次简历不到 ¥0.01（仅供参考）"
+  recommended = false
+
+  [[provider.models]]
+  id = "qwen-max"
+  name = "通义千问 Max（最强效果）"
+  badges = ["效果好"]
+  estimated_cost_hint = "分析一次简历约 ¥0.05（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "moonshot"
 name = "月之暗面（Kimi）"
+description = "擅长长文本阅读与中文表达，适合分析较长的简历和多份 JD"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://api.moonshot.cn/v1"
 console_url = "https://platform.moonshot.cn/console/api-keys"
+billing_url = "https://platform.moonshot.cn/console/pay"
 key_prefix = "sk-"
 badges = ["国内直连", "长文本"]
 order = 3
 priority = "p0"
+tutorial_steps = [
+  "点击下方「去官网获取 API Key」，登录 Moonshot 开放平台",
+  "在「账户充值」中确认有可用额度（新账号通常带试用额度）",
+  "进入「API Key 管理」，点击「新建」并输入名称",
+  "复制生成的 sk- 密钥，粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "moonshot-v1-32k"
+  name = "Kimi 32K（长文本推荐）"
+  badges = ["推荐", "长文本"]
+  estimated_cost_hint = "分析一次简历约 ¥0.03（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "moonshot-v1-8k"
+  name = "Kimi 8K（日常快速）"
+  badges = ["速度快", "便宜"]
+  estimated_cost_hint = "分析一次简历约 ¥0.02（仅供参考）"
+  recommended = false
+
+  [[provider.models]]
+  id = "moonshot-v1-128k"
+  name = "Kimi 128K（超长文本）"
+  badges = ["超长文本"]
+  estimated_cost_hint = "分析一次简历约 ¥0.08（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "zhipu"
 name = "智谱 AI（GLM）"
+description = "国内老牌大模型平台，提供免费/极低价轻量模型与高配旗舰模型"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://open.bigmodel.cn/api/paas/v4"
 console_url = "https://open.bigmodel.cn/usercenter/apikeys"
+billing_url = "https://open.bigmodel.cn/finance/overview"
 badges = ["国内直连"]
 order = 4
 priority = "p0"
+tutorial_steps = [
+  "点击下方「去官网获取 API Key」，注册并登录智谱开放平台",
+  "进入右上角「API 密钥」，点击「添加新的 API Key」",
+  "如需使用旗舰模型，可在「财务总览」充值少量余额（Flash 模型通常免费/极低价）",
+  "复制完整密钥并粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "glm-4-plus"
+  name = "GLM-4-Plus（效果均衡）"
+  badges = ["推荐", "中文强"]
+  estimated_cost_hint = "分析一次简历约 ¥0.02（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "glm-4-flash"
+  name = "GLM-4-Flash（轻量快速）"
+  badges = ["速度快", "极低价"]
+  estimated_cost_hint = "极低成本 / 免费额度（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "volcengine"
 name = "火山方舟（豆包）"
+description = "字节跳动旗下大模型平台，响应速度快、价格亲民"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://ark.cn-beijing.volces.com/api/v3"
-console_url = "https://console.volcengine.com/ark"
+console_url = "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
+billing_url = "https://console.volcengine.com/finance/fund/recharge"
 badges = ["国内直连"]
 order = 5
 priority = "p0"
+tutorial_steps = [
+  "点击下方「去官网获取 API Key」，登录火山引擎并进入「火山方舟」控制台",
+  "在「开通管理」中开通豆包系列模型（新用户通常有免费额度）",
+  "进入「API Key 管理」创建一个新 Key 并复制，粘贴到右侧输入框",
+  "提示：如果你在控制台创建了自定义推理接入点，也可在第 3 步折叠区手动填入 ep- 开头的接入点 ID"
+]
+
+  [[provider.models]]
+  id = "doubao-1-5-pro-32k-250115"
+  name = "豆包 1.5 Pro（日常推荐）"
+  badges = ["推荐", "中文强", "性价比高"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "doubao-1-5-lite-32k-250115"
+  name = "豆包 1.5 Lite（轻量快速）"
+  badges = ["速度快", "便宜"]
+  estimated_cost_hint = "分析一次简历不到 ¥0.01（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "qianfan"
 name = "百度智能云千帆（文心）"
+description = "百度智能云大模型平台，支持文心系列模型"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://qianfan.baidubce.com/v2"
-console_url = "https://console.bce.baidu.com/qianfan/"
+console_url = "https://console.bce.baidu.com/iam/#/iam/apikey/list"
+billing_url = "https://console.bce.baidu.com/billing/"
 badges = ["国内直连"]
 order = 6
 priority = "p1"
+tutorial_steps = [
+  "登录百度智能云控制台并开通千帆大模型平台",
+  "在「安全认证 → API Key」中创建新的 API Key",
+  "复制密钥并粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "ernie-4.5-turbo-32k"
+  name = "文心 4.5 Turbo"
+  badges = ["推荐", "中文强"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
 
 [[provider]]
 id = "hunyuan"
 name = "腾讯混元"
+description = "腾讯云混元大模型开放平台，支持 OpenAI 兼容接口"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://api.hunyuan.cloud.tencent.com/v1"
-console_url = "https://console.cloud.tencent.com/hunyuan"
+console_url = "https://console.cloud.tencent.com/hunyuan/api-key"
+billing_url = "https://console.cloud.tencent.com/expense/recharge"
 key_prefix = "sk-"
 badges = ["国内直连"]
 order = 7
 priority = "p1"
+tutorial_steps = [
+  "登录腾讯云控制台并开通混元大模型服务",
+  "在「API Key 管理」页面创建兼容 OpenAI 的 API Key",
+  "复制以 sk- 开头的密钥并粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "hunyuan-turbos-latest"
+  name = "混元 TurboS"
+  badges = ["推荐", "速度快"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
 
 [[provider]]
 id = "minimax"
 name = "MiniMax"
+description = "MiniMax 开放平台，中文表达自然"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://api.minimaxi.com/v1"
-console_url = "https://platform.minimaxi.com/"
+console_url = "https://platform.minimaxi.com/user-center/basic-information/interface-key"
+billing_url = "https://platform.minimaxi.com/user-center/payment/balance"
 badges = ["国内直连"]
 order = 8
 priority = "p1"
+tutorial_steps = [
+  "登录 MiniMax 开放平台并确认账户余额充足",
+  "进入「账户管理 → 接口密钥」创建新的密钥",
+  "复制密钥并粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "MiniMax-Text-01"
+  name = "MiniMax-Text-01"
+  badges = ["推荐", "长文本"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
 
 [[provider]]
 id = "siliconflow"
 name = "硅基流动（多种开源模型）"
+description = "国内聚合平台，一个 Key 可切换 DeepSeek、Qwen 等多家开源模型"
 group = "domestic"
 protocol = "openai_compat"
 base_url = "https://api.siliconflow.cn/v1"
 console_url = "https://cloud.siliconflow.cn/account/ak"
+billing_url = "https://cloud.siliconflow.cn/account/charge"
 key_prefix = "sk-"
 badges = ["国内直连", "模型多"]
 order = 9
 priority = "p1"
+tutorial_steps = [
+  "注册并登录硅基流动（SiliconCloud）",
+  "在左侧「API 密钥」点击「新建 API 密钥」",
+  "复制以 sk- 开头的密钥并粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "deepseek-ai/DeepSeek-V3"
+  name = "DeepSeek-V3（硅基托管）"
+  badges = ["推荐", "稳定"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
 
 [[provider]]
 id = "openai"
 name = "OpenAI（GPT）"
+description = "GPT 系列官方接口，综合能力出色，国内使用需要海外网络"
 group = "foreign"
 protocol = "openai_compat"
 base_url = "https://api.openai.com/v1"
 console_url = "https://platform.openai.com/api-keys"
+billing_url = "https://platform.openai.com/settings/organization/billing/overview"
 key_prefix = "sk-"
 badges = ["需要海外网络"]
 needs_overseas_network = true
 order = 101
 priority = "p0"
+tutorial_steps = [
+  "确保当前网络可访问 OpenAI，点击下方按钮登录 OpenAI Platform",
+  "在 Billing 页面绑定支付方式并充值（注意：ChatGPT Plus 会员与 API 余额分开计费）",
+  "进入 API keys 页面，点击「Create new secret key」",
+  "立即复制生成的 sk- 密钥并粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "gpt-4o-mini"
+  name = "GPT-4o mini（高性价比）"
+  badges = ["推荐", "速度快", "便宜"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "gpt-4o"
+  name = "GPT-4o（旗舰综合）"
+  badges = ["效果好"]
+  estimated_cost_hint = "分析一次简历约 ¥0.05（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "gemini"
 name = "Google（Gemini）"
+description = "Google 官方 Gemini 接口，超长上下文且提供免费调用额度，需要海外网络"
 group = "foreign"
 protocol = "gemini"
 base_url = "https://generativelanguage.googleapis.com/v1beta"
 console_url = "https://aistudio.google.com/apikey"
+billing_url = "https://aistudio.google.com/billing"
 key_prefix = "AIza"
-badges = ["需要海外网络"]
+badges = ["需要海外网络", "长文本"]
 needs_overseas_network = true
 order = 102
 priority = "p0"
+tutorial_steps = [
+  "确保当前网络可访问 Google，点击下方按钮进入 Google AI Studio",
+  "登录 Google 账号后，点击「Create API key」",
+  "复制以 AIza 开头的密钥，粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "gemini-2.5-flash"
+  name = "Gemini 2.5 Flash（均衡快速）"
+  badges = ["推荐", "速度快", "长文本"]
+  estimated_cost_hint = "免费额度 / 约 ¥0.01（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "gemini-2.5-pro"
+  name = "Gemini 2.5 Pro（深度分析）"
+  badges = ["效果好", "长文本"]
+  estimated_cost_hint = "分析一次简历约 ¥0.04（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "xai"
 name = "xAI（Grok）"
+description = "xAI 官方 Grok 模型接口，推理与技术问题表现优秀，需要海外网络"
 group = "foreign"
 protocol = "openai_compat"
 base_url = "https://api.x.ai/v1"
 console_url = "https://console.x.ai/"
+billing_url = "https://console.x.ai/team/default/billing"
 key_prefix = "xai-"
 badges = ["需要海外网络"]
 needs_overseas_network = true
 order = 103
 priority = "p0"
+tutorial_steps = [
+  "确保当前网络可访问 xAI，点击下方按钮登录 xAI Console",
+  "在 Billing 页面充值少量余额",
+  "进入 API Keys 页面创建一个新 Key",
+  "复制以 xai- 开头的密钥，粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "grok-3-mini"
+  name = "Grok 3 Mini（性价比高）"
+  badges = ["推荐", "速度快", "便宜"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "grok-3"
+  name = "Grok 3（旗舰模型）"
+  badges = ["效果好"]
+  estimated_cost_hint = "分析一次简历约 ¥0.06（仅供参考）"
+  recommended = false
 
 [[provider]]
 id = "anthropic"
 name = "Anthropic（Claude）"
+description = "擅长精准分析、简历改写与技术问答，需要海外网络"
 group = "foreign"
 protocol = "anthropic"
 base_url = "https://api.anthropic.com/v1"
 console_url = "https://console.anthropic.com/settings/keys"
+billing_url = "https://console.anthropic.com/settings/billing"
 key_prefix = "sk-ant-"
-badges = ["需要海外网络"]
+badges = ["需要海外网络", "写作分析强"]
 needs_overseas_network = true
 order = 104
 priority = "p0"
+tutorial_steps = [
+  "确保当前网络可访问 Anthropic，点击下方按钮登录 Anthropic Console",
+  "在 Billing 页面充值少量余额（注意：Claude.ai 订阅与 API 余额分开计费）",
+  "进入 API Keys 页面，点击「Create Key」",
+  "立即复制以 sk-ant- 开头的密钥，粘贴到右侧输入框"
+]
+
+  [[provider.models]]
+  id = "claude-sonnet-4-20250514"
+  name = "Claude Sonnet 4（分析写作推荐）"
+  badges = ["推荐", "效果好"]
+  estimated_cost_hint = "分析一次简历约 ¥0.05（仅供参考）"
+  recommended = true
+
+  [[provider.models]]
+  id = "claude-3-5-haiku-20241022"
+  name = "Claude 3.5 Haiku（轻量快速）"
+  badges = ["速度快", "便宜"]
+  estimated_cost_hint = "分析一次简历约 ¥0.01（仅供参考）"
+  recommended = false
