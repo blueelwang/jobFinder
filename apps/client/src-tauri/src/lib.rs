@@ -20,7 +20,7 @@ use jf_core::features::{JobMark, QuizAttemptReport, QuizRecord, ScoredJob, Skill
 use jf_core::ports::SessionStatus;
 use jf_core::profile::{ResumeVersion, UserPreferences, UserProfile};
 use jf_sources::SourceDescriptor;
-use tauri::{Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 fn app_info(app: State<'_, AppFacade>) -> AppInfo {
@@ -105,18 +105,26 @@ fn prefs_set(
 
 #[tauri::command]
 async fn profile_import_resume_file(
+    app_handle: AppHandle,
     app: State<'_, AppFacade>,
     input: ImportResumeFileInput,
 ) -> Result<ImportResumeOutput, AppErrorPayload> {
-    app.profile_import_resume_file(input).await
+    app.profile_import_resume_file_with_progress(input, move |progress| {
+        let _ = app_handle.emit("resume-import-progress", &progress);
+    })
+    .await
 }
 
 #[tauri::command]
 async fn profile_import_resume_text(
+    app_handle: AppHandle,
     app: State<'_, AppFacade>,
     input: ImportResumeTextInput,
 ) -> Result<ImportResumeOutput, AppErrorPayload> {
-    app.profile_import_resume_text(input).await
+    app.profile_import_resume_text_with_progress(input, move |progress| {
+        let _ = app_handle.emit("resume-import-progress", &progress);
+    })
+    .await
 }
 
 #[tauri::command]

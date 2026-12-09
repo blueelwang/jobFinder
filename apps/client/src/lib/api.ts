@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -573,6 +574,23 @@ export async function profileGet(): Promise<UserProfile> {
 
 export async function prefsSet(prefs: UserPreferences): Promise<UserProfile> {
   return invoke<UserProfile>("prefs_set", { prefs });
+}
+
+export interface ResumeImportProgress {
+  stage: "extracting" | "redacting" | "ai_parsing" | "saving" | "done" | "error";
+  percent: number;
+  message: string;
+}
+
+export async function listenResumeImportProgress(
+  handler: (progress: ResumeImportProgress) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ResumeImportProgress>("resume-import-progress", (event) => {
+    handler(event.payload);
+  });
 }
 
 export async function profileImportResumeFile(input: {

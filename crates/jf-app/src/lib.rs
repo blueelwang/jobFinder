@@ -36,7 +36,7 @@ pub use job_service::{
 };
 pub use profile_service::{
     ImportResumeFileInput, ImportResumeOutput, ImportResumeTextInput, ProfileService,
-    UpdateResumeInput,
+    ResumeImportProgress, UpdateResumeInput,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -217,11 +217,31 @@ impl AppFacade {
         self.profile.import_resume_file(input).await
     }
 
+    pub async fn profile_import_resume_file_with_progress(
+        &self,
+        input: ImportResumeFileInput,
+        on_progress: impl Fn(ResumeImportProgress) + Send + Sync,
+    ) -> Result<ImportResumeOutput, AppErrorPayload> {
+        self.profile
+            .import_resume_file_with_progress(input, on_progress)
+            .await
+    }
+
     pub async fn profile_import_resume_text(
         &self,
         input: ImportResumeTextInput,
     ) -> Result<ImportResumeOutput, AppErrorPayload> {
         self.profile.import_resume_text(input).await
+    }
+
+    pub async fn profile_import_resume_text_with_progress(
+        &self,
+        input: ImportResumeTextInput,
+        on_progress: impl Fn(ResumeImportProgress) + Send + Sync,
+    ) -> Result<ImportResumeOutput, AppErrorPayload> {
+        self.profile
+            .import_resume_text_with_progress(input, on_progress)
+            .await
     }
 
     pub fn profile_update_resume(
@@ -894,5 +914,34 @@ mod tests {
             .unwrap();
         assert_eq!(saved.custom_protocol.as_deref(), Some("anthropic"));
         assert!(saved.display_name.contains("中转站"));
+    }
+
+    #[tokio::test]
+    async fn resume_import_emits_ordered_progress_stages() {
+        let app = AppFacade::init_in_memory().unwrap();
+        let events = std::sync::Mutex::new(Vec::<ResumeImportProgress>::new());
+
+        let out = app
+            .profile_import_resume_text_with_progress(
+                ImportResumeTextInput {
+                    raw_text: "姓名：张三\n手机：13800138000\n技能：Rust, Go, Kubernetes".into(),
+                    format: Some(jf_core::profile::ResumeFormat::PlainText),
+                    file_name: None,
+                    parse_with_ai: false,
+                    redact_pii: Some(true),
+                },
+                |p| {
+                    events.lock().unwrap().push(p);
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(!out.ai_parsed);
+        let captured = events.into_inner().unwrap();
+        let stages: Vec<&str> = captured.iter().map(|e| e.stage.as_str()).collect();
+        assert_eq!(stages, vec!["redacting", "saving", "done"]);
+        assert!(captured.windows(2).all(|w| w[0].percent <= w[1].percent));
+        assert_eq!(captured.last().unwrap().percent, 100);
     }
 }

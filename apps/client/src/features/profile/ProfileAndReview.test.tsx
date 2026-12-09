@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../../lib/api";
 import { ProfilePage } from "./ProfilePage";
@@ -11,6 +11,7 @@ vi.mock("../../lib/api", async () => {
     profileGet: vi.fn(),
     prefsSet: vi.fn(),
     pickResumeFile: vi.fn(),
+    listenResumeImportProgress: vi.fn().mockResolvedValue(() => {}),
     profileImportResumeFile: vi.fn(),
     profileImportResumeText: vi.fn(),
     profileUpdateResume: vi.fn(),
@@ -114,6 +115,7 @@ const REVIEW_RESPONSE_OLD: api.ResumeReviewResponse = {
 describe("ProfilePage & ResumeReviewPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.listenResumeImportProgress).mockResolvedValue(() => {});
   });
 
   afterEach(() => {
@@ -266,5 +268,65 @@ describe("ProfilePage & ResumeReviewPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "前往配置 AI 模型" }));
     expect(onOpenModelSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("ProfilePage renders live progress bar while importing resume", async () => {
+    vi.mocked(api.profileGet).mockResolvedValue(EMPTY_PROFILE);
+    const progressRef: { current: ((p: api.ResumeImportProgress) => void) | null } = {
+      current: null,
+    };
+    vi.mocked(api.listenResumeImportProgress).mockImplementation(async (handler) => {
+      progressRef.current = handler;
+      return () => {};
+    });
+
+    let resolveImport!: (val: api.ImportResumeOutput) => void;
+    vi.mocked(api.profileImportResumeText).mockImplementation(
+      () =>
+        new Promise<api.ImportResumeOutput>((resolve) => {
+          resolveImport = resolve;
+        }),
+    );
+
+    render(<ProfilePage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("简历档案与求职偏好")).toBeInTheDocument();
+    });
+
+    const textarea = screen.getByLabelText("粘贴简历正文（纯文本 / Markdown）");
+    fireEvent.change(textarea, {
+      target: { value: "5年 Go / Rust 后端开发经验" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入并解析简历" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("progressbar", { name: "简历解析进度" })).toBeInTheDocument();
+    });
+
+    act(() => {
+      progressRef.current?.({
+        stage: "ai_parsing",
+        percent: 55,
+        message: "正在调用 AI 模型（deepseek-chat）提取结构化经历与技能（最长等待 45 秒）...",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/正在调用 AI 模型（deepseek-chat）/)).toBeInTheDocument();
+      expect(screen.getByRole("progressbar", { name: "简历解析进度" })).toHaveAttribute(
+        "aria-valuenow",
+        "55",
+      );
+    });
+
+    act(() => {
+      resolveImport(IMPORTED_OUTPUT);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("简历导入成功")).toBeInTheDocument();
+      expect(screen.queryByRole("progressbar", { name: "简历解析进度" })).not.toBeInTheDocument();
+    });
   });
 });

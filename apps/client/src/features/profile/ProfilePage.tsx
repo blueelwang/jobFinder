@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   isTauriRuntime,
+  listenResumeImportProgress,
   normalizeAppError,
   pickResumeFile,
   prefsSet,
@@ -11,6 +12,7 @@ import {
   type AppErrorPayload,
   type Education,
   type ImportResumeOutput,
+  type ResumeImportProgress,
   type ResumeVersion,
   type StructuredResume,
   type UserPreferences,
@@ -36,6 +38,33 @@ const FORMAT_LABELS: Record<string, string> = {
   markdown: "Markdown",
   plain_text: "纯文本",
 };
+
+const IMPORT_STAGE_STEPS: {
+  key: "extracting" | "redacting" | "ai_parsing" | "saving";
+  label: string;
+}[] = [
+  { key: "extracting", label: "1. 抽取正文" },
+  { key: "redacting", label: "2. 本地脱敏" },
+  { key: "ai_parsing", label: "3. AI 解析结构" },
+  { key: "saving", label: "4. 本地保存" },
+];
+
+function stageIndex(stage: ResumeImportProgress["stage"]): number {
+  switch (stage) {
+    case "extracting":
+      return 0;
+    case "redacting":
+      return 1;
+    case "ai_parsing":
+      return 2;
+    case "saving":
+      return 3;
+    case "done":
+      return 4;
+    default:
+      return -1;
+  }
+}
 
 function parseCommaList(raw: string): string[] {
   return raw
@@ -82,6 +111,8 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
   const [redactPii, setRedactPii] = useState<boolean>(true);
   const [parseWithAi, setParseWithAi] = useState<boolean>(true);
   const [importing, setImporting] = useState<boolean>(false);
+  const [importProgress, setImportProgress] = useState<ResumeImportProgress | null>(null);
+  const [importElapsedSec, setImportElapsedSec] = useState<number>(0);
   const [importResult, setImportResult] = useState<ImportResumeOutput | null>(null);
   const [importError, setImportError] = useState<AppErrorPayload | null>(null);
   const [filePickHint, setFilePickHint] = useState<string | null>(null);
@@ -153,6 +184,40 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
     void loadProfile();
   }, [loadProfile]);
 
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenResumeImportProgress((progress) => {
+      if (active) {
+        setImportProgress(progress);
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!importing) {
+      setImportElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setImportElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [importing]);
+
   const applyImportOutput = (output: ImportResumeOutput) => {
     setImportResult(output);
     setImportError(null);
@@ -182,6 +247,12 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
         return;
       }
       setImporting(true);
+      setImportResult(null);
+      setImportProgress({
+        stage: "extracting",
+        percent: 10,
+        message: "正在读取所选简历文件并抽取正文...",
+      });
       const output = await profileImportResumeFile({
         path: selectedPath,
         parse_with_ai: parseWithAi,
@@ -192,6 +263,7 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
       setImportError(normalizeAppError(err));
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -201,8 +273,14 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
       return;
     }
     setImporting(true);
+    setImportResult(null);
     setImportError(null);
     setFilePickHint(null);
+    setImportProgress({
+      stage: "redacting",
+      percent: 25,
+      message: "正在规范化简历文本并准备解析...",
+    });
     try {
       const looksMarkdown = /(^|\n)\s*(#{1,6}\s+|[-*]\s+|\*\*)/.test(trimmed);
       const output = await profileImportResumeText({
@@ -216,6 +294,7 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
       setImportError(normalizeAppError(err));
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -460,6 +539,75 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
             </button>
           )}
         </div>
+
+        {importing && importProgress && (
+          <div
+            className="card"
+            role="status"
+            aria-live="polite"
+            style={{
+              marginTop: "0.9rem",
+              padding: "0.9rem 1rem",
+              background: "var(--surface-subtle)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "0.75rem",
+                marginBottom: "0.5rem",
+              }}
+            >
+              <strong style={{ fontSize: "0.92rem" }}>{importProgress.message}</strong>
+              <span className="muted" style={{ fontSize: "0.84rem", whiteSpace: "nowrap" }}>
+                {importProgress.percent}% · 已用 {importElapsedSec} 秒
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="简历解析进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={importProgress.percent}
+              style={{
+                height: "8px",
+                borderRadius: "999px",
+                background: "var(--border)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${Math.min(100, Math.max(5, importProgress.percent))}%`,
+                  background: "var(--accent)",
+                  transition: "width 240ms ease",
+                }}
+              />
+            </div>
+            <div className="badges" style={{ marginTop: "0.6rem" }}>
+              {IMPORT_STAGE_STEPS.map((step, idx) => {
+                const currentIdx = stageIndex(importProgress.stage);
+                const skipped = step.key === "ai_parsing" && !parseWithAi;
+                const isDone = !skipped && currentIdx > idx;
+                const isActive = !skipped && currentIdx === idx;
+                return (
+                  <span
+                    key={step.key}
+                    className={`badge ${isDone ? "status-ok" : isActive ? "badge-accent" : ""}`}
+                  >
+                    {isDone ? "✓ " : isActive ? "● " : ""}
+                    {step.label}
+                    {skipped ? "（已跳过）" : ""}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {importResult && (
           <div className="result-card success" role="status">

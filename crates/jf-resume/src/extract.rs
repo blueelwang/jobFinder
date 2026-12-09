@@ -1,7 +1,16 @@
 //! 简历多格式文本抽取（PRD PF-1：PDF / DOCX / Markdown / 纯文本）。
+//!
+//! 针对 PDF 抽取：
+//! - macOS 优先使用系统自带 `PDFKit`（经 `osascript -l JavaScript` 子进程 + 15 秒硬超时），
+//!   100ms 级完成且原生支持中文 CJK 字体，避免纯 Rust `pdf-extract` 在复杂中文 CMap PDF 上卡死。
+//! - 其次尝试 `pdftotext`（若已安装，15 秒硬超时）。
+//! - 最后回退至 `pdf_extract::extract_text`（隔离在独立线程并带 12 秒硬超时与 panic 捕获）。
 
 use std::io::{Cursor, Read};
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use jf_core::profile::ResumeFormat;
 use quick_xml::Reader;
@@ -9,6 +18,9 @@ use quick_xml::events::Event;
 use zip::ZipArchive;
 
 use crate::error::ResumeError;
+
+const PDF_PROCESS_TIMEOUT: Duration = Duration::from_secs(15);
+const PDF_RUST_FALLBACK_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// 规范化换行符并去除多余空行。
 pub fn normalize_plain_text(raw: &str) -> String {
@@ -43,7 +55,7 @@ pub fn extract_from_path(path: &Path) -> Result<(ResumeFormat, String), ResumeEr
     let raw = match format {
         ResumeFormat::Pdf => {
             std::fs::metadata(path).map_err(|e| ResumeError::Io(e.to_string()))?;
-            pdf_extract::extract_text(path).map_err(|e| ResumeError::Parse(e.to_string()))?
+            extract_pdf_fast_with_timeout(path)?
         }
         ResumeFormat::Docx => {
             let bytes = std::fs::read(path).map_err(|e| ResumeError::Io(e.to_string()))?;
@@ -56,9 +68,133 @@ pub fn extract_from_path(path: &Path) -> Result<(ResumeFormat, String), ResumeEr
 
     let normalized = normalize_plain_text(&raw);
     if normalized.is_empty() {
-        return Err(ResumeError::EmptyInput);
+        return Err(if format == ResumeFormat::Pdf {
+            ResumeError::Parse(
+                "未能从该 PDF 中提取到文字（可能是纯图片扫描版 PDF）。建议复制简历文字直接粘贴导入，或上传 Word (.docx) / Markdown 文件。"
+                    .into(),
+            )
+        } else {
+            ResumeError::EmptyInput
+        });
     }
     Ok((format, normalized))
+}
+
+fn extract_pdf_fast_with_timeout(path: &Path) -> Result<String, ResumeError> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(text) = extract_pdf_via_macos_pdfkit(path, PDF_PROCESS_TIMEOUT) {
+            return Ok(text);
+        }
+    }
+
+    if let Ok(text) = extract_pdf_via_pdftotext(path, PDF_PROCESS_TIMEOUT)
+        && !text.trim().is_empty()
+    {
+        return Ok(text);
+    }
+
+    extract_pdf_via_rust_fallback(path, PDF_RUST_FALLBACK_TIMEOUT)
+}
+
+#[cfg(target_os = "macos")]
+fn extract_pdf_via_macos_pdfkit(path: &Path, timeout: Duration) -> Result<String, ResumeError> {
+    const JXA_SCRIPT: &str = r#"
+function run(argv) {
+  ObjC.import("Foundation");
+  ObjC.import("PDFKit");
+  var url = $.NSURL.fileURLWithPath(argv[0]);
+  var doc = $.PDFDocument.alloc.initWithURL(url);
+  if (!doc || doc.isNil()) { throw new Error("PDFKit failed to open file"); }
+  var s = doc.string;
+  return (s && !s.isNil()) ? ObjC.unwrap(s) : "";
+}
+"#;
+    let path_str = path.to_string_lossy().to_string();
+    let mut cmd = Command::new("/usr/bin/osascript");
+    cmd.args(["-l", "JavaScript", "-e", JXA_SCRIPT, "--", &path_str]);
+    run_command_with_timeout(cmd, timeout)
+}
+
+fn extract_pdf_via_pdftotext(path: &Path, timeout: Duration) -> Result<String, ResumeError> {
+    let mut cmd = Command::new("pdftotext");
+    cmd.arg("-layout").arg(path).arg("-");
+    run_command_with_timeout(cmd, timeout)
+}
+
+fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<String, ResumeError> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| ResumeError::Io(e.to_string()))?;
+
+    let mut stdout = child.stdout.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut out) = stdout {
+            let _ = out.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let bytes = stdout_handle.join().unwrap_or_default();
+                if status.success() {
+                    return Ok(String::from_utf8_lossy(&bytes).into_owned());
+                }
+                return Err(ResumeError::Parse(format!(
+                    "外部 PDF 解析进程退出失败（status: {status}）"
+                )));
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(ResumeError::Parse(
+                        "PDF 解析超时（已超过 15 秒），建议另存为 Word (.docx) 或直接复制简历文本粘贴导入。"
+                            .into(),
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(ResumeError::Io(e.to_string()));
+            }
+        }
+    }
+}
+
+fn extract_pdf_via_rust_fallback(path: &Path, timeout: Duration) -> Result<String, ResumeError> {
+    let owned_path = path.to_path_buf();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(|| pdf_extract::extract_text(&owned_path));
+        let mapped = match result {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(e)) => Err(ResumeError::Parse(format!("PDF 解析失败: {e}"))),
+            Err(_) => Err(ResumeError::Parse(
+                "PDF 解析器内部异常，请尝试转为 Word (.docx) 或直接粘贴文本。".into(),
+            )),
+        };
+        let _ = tx.send(mapped);
+    });
+
+    match rx.recv_timeout(timeout) {
+        Ok(res) => res,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(ResumeError::Parse(
+            "PDF 解析超时（该 PDF 可能包含复杂字体或排版），建议直接复制文字粘贴导入，或上传 Word (.docx) 文件。"
+                .into(),
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ResumeError::Parse(
+            "PDF 解析线程异常中断，请尝试复制文本粘贴导入。".into(),
+        )),
+    }
 }
 
 /// 从内存中的 DOCX 字节流抽取正文文本。
