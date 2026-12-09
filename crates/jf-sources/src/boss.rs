@@ -56,13 +56,10 @@ pub const SEARCH_EXTRACT_SCRIPT: &str = r##"(() => {
   ) {
     return JSON.stringify({ challenge: true });
   }
-  if (
-    /\/web\/user\//i.test(href) ||
-    document.querySelector(".login-entry-page, .sign-form")
-  ) {
+  const cards = Array.from(document.querySelectorAll(".job-card-wrapper, .job-card-box, .search-job-result li.job-card-box"));
+  if (cards.length === 0 && /\/web\/user\//i.test(href)) {
     return JSON.stringify({ logged_out: true });
   }
-  const cards = Array.from(document.querySelectorAll(".job-card-wrapper, .job-card-box, .search-job-result li.job-card-box"));
   const jobs = cards.map((card) => {
     const link = card.querySelector("a.job-card-left, a.job-name, a[href*='/job_detail/']");
     const rawHref = link ? (link.getAttribute("href") || "") : "";
@@ -121,23 +118,20 @@ pub const DETAIL_EXTRACT_SCRIPT: &str = r##"(() => {
   ) {
     return JSON.stringify({ challenge: true });
   }
-  if (
-    /\/web\/user\//i.test(href) ||
-    document.querySelector(".login-entry-page, .sign-form")
-  ) {
+  const descEl = document.querySelector(".job-detail-section .job-sec-text, .job-sec-text, .job-detail-body .desc, .detail-content .text");
+  const description = ((descEl && (descEl.innerText || descEl.textContent)) || "").trim();
+  const titleEl = document.querySelector(".job-banner .name h1, .info-primary .name h1, .job-detail-box .job-name, h1");
+  const title = (titleEl?.textContent || "").trim();
+  if (!description && !title && /\/web\/user\//i.test(href)) {
     return JSON.stringify({ logged_out: true });
   }
   const idMatch = href.match(/job_detail\/([^./?]+)/);
   const id = idMatch ? idMatch[1] : "";
-  const titleEl = document.querySelector(".job-banner .name h1, .info-primary .name h1, .job-detail-box .job-name, h1");
-  const title = (titleEl?.textContent || "").trim();
   const salary = (document.querySelector(".job-banner .salary, .info-primary .salary, .job-detail-box .job-salary")?.textContent || "").trim();
   const city = (document.querySelector(".text-city, .job-banner .text-desc")?.textContent || "").trim();
   const experience = (document.querySelector(".text-experiece, .text-experience")?.textContent || "").trim();
   const education = (document.querySelector(".text-degree")?.textContent || "").trim();
   const company = (document.querySelector(".sider-company .company-info a[title], .company-info .name, .sider-company a[ka*='company']")?.textContent || "").trim();
-  const descEl = document.querySelector(".job-detail-section .job-sec-text, .job-sec-text, .job-detail-body .desc, .detail-content .text");
-  const description = ((descEl && (descEl.innerText || descEl.textContent)) || "").trim();
   const skills = Array.from(document.querySelectorAll(".job-keyword-list li, .job-detail-section .tag-list li"))
     .map((el) => (el.textContent || "").trim())
     .filter(Boolean);

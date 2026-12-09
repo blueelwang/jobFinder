@@ -57,10 +57,10 @@ pub const SEARCH_EXTRACT_SCRIPT: &str = r##"(() => {
   ) {
     return JSON.stringify({ challenge: true });
   }
-  if (/passport|login/i.test(href) || document.querySelector(".login-panel, .passport-login")) {
+  const cards = Array.from(document.querySelectorAll(".jobList .job-item, .jobList ul, .resultList .job-card"));
+  if (cards.length === 0 && /passport|login/i.test(href)) {
     return JSON.stringify({ logged_out: true });
   }
-  const cards = Array.from(document.querySelectorAll(".jobList .job-item, .jobList ul, .resultList .job-card"));
   const jobs = cards.map((card) => {
     const link = card.querySelector("a[href*='/job/'], .l1 a, .job-name a");
     const rawHref = link ? (link.getAttribute("href") || "") : "";
@@ -112,18 +112,19 @@ pub const DETAIL_EXTRACT_SCRIPT: &str = r##"(() => {
   ) {
     return JSON.stringify({ challenge: true });
   }
-  if (/passport|login/i.test(href) || document.querySelector(".login-panel, .passport-login")) {
+  const descEl = document.querySelector(".job_intro_info, .job-description");
+  const description = ((descEl && (descEl.innerText || descEl.textContent)) || "").trim();
+  const title = (document.querySelector(".job_name, .job-detail-header h1")?.textContent || "").trim();
+  if (!description && !title && /passport|login/i.test(href)) {
     return JSON.stringify({ logged_out: true });
   }
   const idMatch = href.match(/\/job\/([^./?]+)/);
   const id = idMatch ? idMatch[1] : "";
-  const title = (document.querySelector(".job_name, .job-detail-header h1")?.textContent || "").trim();
   const salary = (document.querySelector(".job_price, .job-detail-header .salary")?.textContent || "").trim();
   const company = (document.querySelector(".job-company h4 a, .company-name")?.textContent || "").trim();
   const city = (document.querySelector(".job_loc, .job-city")?.textContent || "").trim();
   const experience = (document.querySelector(".job_exp, .job-exp")?.textContent || "").trim();
   const education = (document.querySelector(".job_edu, .job-edu")?.textContent || "").trim();
-  const description = (document.querySelector(".job_intro_info, .job-description")?.textContent || "").trim();
   const skills = Array.from(document.querySelectorAll(".job_require_tags span, .skill-tags span"))
     .map((el) => (el.textContent || "").trim())
     .filter(Boolean);

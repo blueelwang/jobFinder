@@ -5,6 +5,7 @@ import {
   jobInsightLatest,
   normalizeAppError,
   openExternalUrl,
+  sourceLogin,
   type AppErrorPayload,
   type Education,
   type JobInsightResponse,
@@ -117,6 +118,7 @@ export function JobDetailPanel({
   const [loadingCached, setLoadingCached] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [refreshingDetail, setRefreshingDetail] = useState(false);
+  const [detailError, setDetailError] = useState<AppErrorPayload | null>(null);
   const [error, setError] = useState<AppErrorPayload | null>(null);
   const [openUrlError, setOpenUrlError] = useState<string | null>(null);
   const [copiedGreeting, setCopiedGreeting] = useState(false);
@@ -128,6 +130,7 @@ export function JobDetailPanel({
     let cancelled = false;
     setInsight(null);
     setError(null);
+    setDetailError(null);
     setOpenUrlError(null);
     setCopiedGreeting(false);
     setLoadingCached(true);
@@ -159,6 +162,7 @@ export function JobDetailPanel({
     }
     let cancelled = false;
     setRefreshingDetail(true);
+    setDetailError(null);
     jobDetail(stored.id, true)
       .then((updated) => {
         if (!cancelled) {
@@ -167,7 +171,7 @@ export function JobDetailPanel({
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(normalizeAppError(err));
+          setDetailError(normalizeAppError(err));
         }
       })
       .finally(() => {
@@ -204,12 +208,12 @@ export function JobDetailPanel({
 
   const handleRefreshRemote = async () => {
     setRefreshingDetail(true);
-    setError(null);
+    setDetailError(null);
     try {
       const updated = await jobDetail(stored.id, true);
       onJobUpdated?.(updated);
     } catch (err) {
-      setError(normalizeAppError(err));
+      setDetailError(normalizeAppError(err));
     } finally {
       setRefreshingDetail(false);
     }
@@ -765,6 +769,33 @@ export function JobDetailPanel({
             </button>
           )}
         </div>
+        {detailError && (
+          <div className="result-card error" role="alert" style={{ marginBottom: "0.75rem" }}>
+            <div>
+              <strong>拉取完整 JD 失败</strong>
+              <p>{detailError.message}</p>
+            </div>
+            <div className="result-actions">
+              {detailError.code === "source.not_logged_in" && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void sourceLogin(job.source)}
+                >
+                  打开平台登录窗口
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={refreshingDetail}
+                onClick={handleRefreshRemote}
+              >
+                重试拉取
+              </button>
+            </div>
+          </div>
+        )}
         {refreshingDetail && !job.description.trim() ? (
           <p className="muted" style={{ margin: 0 }}>
             正在从原平台加载完整职位描述（JD）...
