@@ -1,0 +1,163 @@
+# AI 服务商配置表（PRD 4.1.1）
+#
+# - 新增 OpenAI 兼容服务商只需在此追加一条，无需改代码。
+# - order 决定配置向导中的展示顺序；国内服务商排在国外之前；DeepSeek 固定第一（PRD MC-2）。
+# - base_url / console_url 以各服务商官方文档为准，变更时随应用版本更新。
+# - key_prefix 仅用于本地格式提示（PRD MC-3），不做强校验。
+# - priority：p0 = MVP 必须，p1 = 首个正式版。
+
+[[provider]]
+id = "deepseek"
+name = "DeepSeek（深度求索）"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://api.deepseek.com/v1"
+console_url = "https://platform.deepseek.com/api_keys"
+key_prefix = "sk-"
+badges = ["新手推荐", "国内直连", "中文能力强"]
+order = 1
+priority = "p0"
+
+[[provider]]
+id = "bailian"
+name = "阿里云百炼（通义千问）"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+console_url = "https://bailian.console.aliyun.com/"
+key_prefix = "sk-"
+badges = ["国内直连", "中文能力强"]
+order = 2
+priority = "p0"
+
+[[provider]]
+id = "moonshot"
+name = "月之暗面（Kimi）"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://api.moonshot.cn/v1"
+console_url = "https://platform.moonshot.cn/console/api-keys"
+key_prefix = "sk-"
+badges = ["国内直连", "长文本"]
+order = 3
+priority = "p0"
+
+[[provider]]
+id = "zhipu"
+name = "智谱 AI（GLM）"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+console_url = "https://open.bigmodel.cn/usercenter/apikeys"
+badges = ["国内直连"]
+order = 4
+priority = "p0"
+
+[[provider]]
+id = "volcengine"
+name = "火山方舟（豆包）"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://ark.cn-beijing.volces.com/api/v3"
+console_url = "https://console.volcengine.com/ark"
+badges = ["国内直连"]
+order = 5
+priority = "p0"
+
+[[provider]]
+id = "qianfan"
+name = "百度智能云千帆（文心）"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://qianfan.baidubce.com/v2"
+console_url = "https://console.bce.baidu.com/qianfan/"
+badges = ["国内直连"]
+order = 6
+priority = "p1"
+
+[[provider]]
+id = "hunyuan"
+name = "腾讯混元"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://api.hunyuan.cloud.tencent.com/v1"
+console_url = "https://console.cloud.tencent.com/hunyuan"
+key_prefix = "sk-"
+badges = ["国内直连"]
+order = 7
+priority = "p1"
+
+[[provider]]
+id = "minimax"
+name = "MiniMax"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://api.minimaxi.com/v1"
+console_url = "https://platform.minimaxi.com/"
+badges = ["国内直连"]
+order = 8
+priority = "p1"
+
+[[provider]]
+id = "siliconflow"
+name = "硅基流动（多种开源模型）"
+group = "domestic"
+protocol = "openai_compat"
+base_url = "https://api.siliconflow.cn/v1"
+console_url = "https://cloud.siliconflow.cn/account/ak"
+key_prefix = "sk-"
+badges = ["国内直连", "模型多"]
+order = 9
+priority = "p1"
+
+[[provider]]
+id = "openai"
+name = "OpenAI（GPT）"
+group = "foreign"
+protocol = "openai_compat"
+base_url = "https://api.openai.com/v1"
+console_url = "https://platform.openai.com/api-keys"
+key_prefix = "sk-"
+badges = ["需要海外网络"]
+needs_overseas_network = true
+order = 101
+priority = "p0"
+
+[[provider]]
+id = "gemini"
+name = "Google（Gemini）"
+group = "foreign"
+protocol = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+console_url = "https://aistudio.google.com/apikey"
+key_prefix = "AIza"
+badges = ["需要海外网络"]
+needs_overseas_network = true
+order = 102
+priority = "p0"
+
+[[provider]]
+id = "xai"
+name = "xAI（Grok）"
+group = "foreign"
+protocol = "openai_compat"
+base_url = "https://api.x.ai/v1"
+console_url = "https://console.x.ai/"
+key_prefix = "xai-"
+badges = ["需要海外网络"]
+needs_overseas_network = true
+order = 103
+priority = "p0"
+
+[[provider]]
+id = "anthropic"
+name = "Anthropic（Claude）"
+group = "foreign"
+protocol = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+console_url = "https://console.anthropic.com/settings/keys"
+key_prefix = "sk-ant-"
+badges = ["需要海外网络"]
+needs_overseas_network = true
+order = 104
+priority = "p0"

@@ -7,7 +7,7 @@
 JobFinder 是一款跨平台的求职助手桌面客户端。它从招聘平台聚合与你最匹配的职位，并借助 AI 结合你的简历做匹配度分析、简历诊断、岗位能力画像和能力测验，让你把时间花在**值得投的职位**上，补齐**真正欠缺的能力**。
 
 > [!NOTE]
-> 项目处于**产品定义阶段**，暂无可运行代码。详细需求见 [产品文档 (PRD)](docs/PRD.md)。
+> 项目处于 **M0 项目骨架已完成** 阶段，接下来进入 M1（模型配置 + 简历档案 + 简历分析）。详细需求见 [产品文档 (PRD)](docs/PRD.md)，架构设计见 [技术方案](docs/ARCHITECTURE.md)。
 
 ## 核心功能
 
@@ -82,10 +82,41 @@ flowchart TD
 ## 文档
 
 - [产品需求文档 (PRD)](docs/PRD.md)
+- [技术方案与架构设计](docs/ARCHITECTURE.md)
 
 ## 参与开发
 
-技术方案文档完成、项目骨架搭建后补充开发环境、构建与测试命令。
+### 环境要求
+
+- **Rust**：stable（edition 2024），通过 [rustup](https://rustup.rs/) 安装
+- **Node.js**（≥ 20）与 **pnpm**
+- **macOS**：Xcode Command Line Tools（`xcode-select --install`）
+
+### 常用命令
+
+```bash
+# 安装前端依赖
+pnpm install
+
+# 启动桌面开发版（Tauri 2 + React）
+pnpm dev
+
+# 仅启动前端预览
+pnpm dev:web
+
+# Rust 单元测试、静态检查与格式检查
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+
+# 前端类型检查、Lint、测试与构建
+pnpm typecheck
+pnpm lint:web
+pnpm test:web
+pnpm build:web
+```
+
+> 贡献代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)（需签署 CLA）。
 
 ## License
 

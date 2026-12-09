@@ -1,0 +1,16 @@
+[package]
+name = "jf-core"
+description = "JobFinder 核心：领域模型、端口 trait、用例与匹配算法（无平台依赖、无 IO）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

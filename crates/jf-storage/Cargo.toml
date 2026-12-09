@@ -1,0 +1,13 @@
+[package]
+name = "jf-storage"
+description = "JobFinder 本地存储层（SQLite 仓储与迁移）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

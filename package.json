@@ -1,0 +1,13 @@
+{
+  "name": "jobfinder-workspace",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @jobfinder/client tauri dev",
+    "build": "pnpm --filter @jobfinder/client tauri build",
+    "dev:web": "pnpm --filter @jobfinder/client dev",
+    "build:web": "pnpm --filter @jobfinder/client build",
+    "test:web": "pnpm --filter @jobfinder/client test",
+    "lint:web": "pnpm --filter @jobfinder/client lint",
+    "typecheck": "pnpm --filter @jobfinder/client typecheck"
+  }
+}

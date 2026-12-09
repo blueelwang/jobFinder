@@ -1,0 +1,13 @@
+[package]
+name = "jf-resume"
+description = "JobFinder 简历文本抽取（PDF / DOCX / 纯文本）与脱敏"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

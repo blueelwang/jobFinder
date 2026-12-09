@@ -1,0 +1,25 @@
+[package]
+name = "jobfinder-client"
+description = "JobFinder Tauri 2 壳层（桌面 + 移动共用）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "jobfinder_client_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+jf-ai.workspace = true
+jf-app.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+
+[lints]
+workspace = true

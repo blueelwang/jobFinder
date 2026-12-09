@@ -1,0 +1,127 @@
+:root {
+  color-scheme: light dark;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", Roboto, sans-serif;
+  line-height: 1.6;
+  color: #1f2328;
+  background-color: #f6f8fa;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #e6edf3;
+    background-color: #0d1117;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.container {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+.hero {
+  margin-bottom: 2rem;
+}
+
+.hero h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.75rem;
+}
+
+.vision {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 500;
+}
+
+.subtitle,
+.muted {
+  color: #656d76;
+  font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .subtitle,
+  .muted {
+    color: #8b949e;
+  }
+}
+
+.grid {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+
+.card {
+  background: rgba(127, 127, 127, 0.06);
+  border: 1px solid rgba(127, 127, 127, 0.2);
+  border-radius: 12px;
+  padding: 1.25rem;
+}
+
+.card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.card h2 span {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: #656d76;
+}
+
+.card.error {
+  border-color: #cf222e;
+  color: #cf222e;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.badge {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(9, 105, 218, 0.12);
+  color: #0969da;
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge {
+    background: rgba(88, 166, 255, 0.15);
+    color: #58a6ff;
+  }
+}

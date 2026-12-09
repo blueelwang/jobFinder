@@ -1,0 +1,15 @@
+[package]
+name = "jf-sources"
+description = "JobFinder 招聘平台适配器：BOSS 直聘、中华英才网及节流控制"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+jf-core.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true
