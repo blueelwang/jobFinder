@@ -62,20 +62,20 @@ pub const SEARCH_EXTRACT_SCRIPT: &str = r##"(() => {
   ) {
     return JSON.stringify({ logged_out: true });
   }
-  const cards = Array.from(document.querySelectorAll(".job-card-wrapper, .search-job-result li.job-card-box"));
+  const cards = Array.from(document.querySelectorAll(".job-card-wrapper, .job-card-box, .search-job-result li.job-card-box"));
   const jobs = cards.map((card) => {
-    const link = card.querySelector("a.job-card-left, a[href*='/job_detail/']");
+    const link = card.querySelector("a.job-card-left, a.job-name, a[href*='/job_detail/']");
     const rawHref = link ? (link.getAttribute("href") || "") : "";
     const idMatch = rawHref.match(/job_detail\/([^./?]+)/);
     const id = idMatch ? idMatch[1] : (card.getAttribute("data-jobid") || "");
-    const title = (card.querySelector(".job-name")?.textContent || "").trim();
-    const company = (card.querySelector(".company-name")?.textContent || "").trim();
-    const area = (card.querySelector(".job-area")?.textContent || "").trim();
-    const salary = (card.querySelector(".salary")?.textContent || "").trim();
-    const tagNodes = Array.from(card.querySelectorAll(".job-info .tag-list li"));
+    const title = (card.querySelector(".job-name, .job-title")?.textContent || "").trim();
+    const company = (card.querySelector(".company-name, .boss-name")?.textContent || "").trim();
+    const area = (card.querySelector(".job-area, .company-location")?.textContent || "").trim();
+    const salary = (card.querySelector(".salary, .job-salary")?.textContent || "").trim();
+    const tagNodes = Array.from(card.querySelectorAll(".job-info .tag-list li, .job-card-left .tag-list li, .tag-list li"));
     const experience = (tagNodes[0]?.textContent || "").trim();
     const education = (tagNodes[1]?.textContent || "").trim();
-    const skills = Array.from(card.querySelectorAll(".job-card-footer .tag-list li"))
+    const skills = Array.from(card.querySelectorAll(".job-card-footer .tag-list li, .job-card-footer span"))
       .map((el) => (el.textContent || "").trim())
       .filter(Boolean);
     const companyTags = Array.from(card.querySelectorAll(".company-tag-list li"))
