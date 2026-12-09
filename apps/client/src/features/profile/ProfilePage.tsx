@@ -298,6 +298,36 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
     }
   };
 
+  const handleReparseCurrentResume = async () => {
+    if (!resume || !resume.raw_text.trim()) {
+      return;
+    }
+    setImporting(true);
+    setImportResult(null);
+    setImportError(null);
+    setFilePickHint(null);
+    setImportProgress({
+      stage: "redacting",
+      percent: 25,
+      message: "正在使用 AI 重新解析已保存的简历原文...",
+    });
+    try {
+      const output = await profileImportResumeText({
+        raw_text: resume.raw_text,
+        format: resume.format,
+        file_name: resume.file_name ?? undefined,
+        parse_with_ai: true,
+        redact_pii: redactPii,
+      });
+      applyImportOutput(output);
+    } catch (err) {
+      setImportError(normalizeAppError(err));
+    } finally {
+      setImporting(false);
+      setImportProgress(null);
+    }
+  };
+
   const handleSaveStructured = async () => {
     if (!resume) {
       return;
@@ -416,7 +446,9 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
     ? redactedCounts.phones + redactedCounts.emails + redactedCounts.id_cards + redactedCounts.names
     : 0;
   const friendlyImportError =
-    importError && importError.code.startsWith("ai.") ? toFriendlyAiError(importError) : null;
+    importError && (importError.code.startsWith("ai.") || importError.code === "secret.store_error")
+      ? toFriendlyAiError(importError)
+      : null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -632,11 +664,27 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
         {importResult?.warning && (
           <div className="hint-warn" role="status">
             <span>提示：{importResult.warning}</span>
-            {onOpenModelSettings && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenModelSettings}>
-                配置 AI 模型
-              </button>
-            )}
+            <div style={{ display: "inline-flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              {resume && !importResult.ai_parsed && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={importing}
+                  onClick={() => void handleReparseCurrentResume()}
+                >
+                  用 AI 重新解析
+                </button>
+              )}
+              {onOpenModelSettings && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={onOpenModelSettings}
+                >
+                  配置 AI 模型
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -688,12 +736,20 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
               }}
             >
               <h4 style={{ margin: 0 }}>结构化简历档案（可手动校正）</h4>
-              <div className="badges">
+              <div className="badges" style={{ alignItems: "center" }}>
                 {resume.file_name && <span className="badge">{resume.file_name}</span>}
                 {resume.redact_pii && <span className="badge status-ok">已启用脱敏</span>}
                 {resume.updated_at > 0 && (
                   <span className="badge">更新于 {formatTimestamp(resume.updated_at)}</span>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={importing}
+                  onClick={() => void handleReparseCurrentResume()}
+                >
+                  {importing ? "正在解析..." : "用 AI 重新解析"}
+                </button>
               </div>
             </div>
 
@@ -811,6 +867,44 @@ export function ProfilePage({ onOpenModelSettings }: ProfilePageProps) {
                 </span>
               )}
             </div>
+
+            {resume.raw_text.trim().length > 0 && (
+              <details
+                style={{
+                  marginTop: "1rem",
+                  padding: "0.75rem 0.9rem",
+                  borderRadius: "8px",
+                  border: "1px solid var(--border)",
+                  background: "var(--surface-subtle)",
+                }}
+              >
+                <summary
+                  style={{
+                    cursor: "pointer",
+                    fontSize: "0.88rem",
+                    fontWeight: 600,
+                    color: "var(--text)",
+                  }}
+                >
+                  查看已抽取的简历原文（共 {resume.raw_text.length} 字）
+                </summary>
+                <pre
+                  style={{
+                    margin: "0.65rem 0 0",
+                    maxHeight: "260px",
+                    overflow: "auto",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    fontSize: "0.84rem",
+                    lineHeight: 1.55,
+                    fontFamily: "inherit",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {resume.raw_text}
+                </pre>
+              </details>
+            )}
           </div>
         )}
       </section>

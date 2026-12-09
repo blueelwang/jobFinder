@@ -944,4 +944,114 @@ mod tests {
         assert!(captured.windows(2).all(|w| w[0].percent <= w[1].percent));
         assert_eq!(captured.last().unwrap().percent, 100);
     }
+
+    #[tokio::test]
+    async fn resume_import_does_not_misreport_secret_store_error_as_unconfigured() {
+        struct FailingReadSecrets;
+        impl SecretStore for FailingReadSecrets {
+            fn get(&self, _key: &str) -> Result<Option<String>, jf_core::ports::SecretError> {
+                Err(jf_core::ports::SecretError(
+                    "keyring read failed: User interaction is not allowed".into(),
+                ))
+            }
+
+            fn set(&self, _key: &str, _value: &str) -> Result<(), jf_core::ports::SecretError> {
+                Ok(())
+            }
+
+            fn delete(&self, _key: &str) -> Result<(), jf_core::ports::SecretError> {
+                Ok(())
+            }
+        }
+
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let app = AppFacade::init_with_db(
+            db,
+            Arc::new(FailingReadSecrets),
+            Arc::new(NoopBrowserPort),
+            ThrottleConfig {
+                min_interval_ms: 0,
+                max_daily_requests: 100,
+            },
+        )
+        .unwrap();
+
+        app.ai_save_config(SaveConfigInput {
+            id: None,
+            provider_id: "deepseek".into(),
+            display_name: None,
+            model_id: "deepseek-chat".into(),
+            api_key: Some("sk-deepseek-test-1234567890".into()),
+            set_default: Some(true),
+            custom_base_url: None,
+            custom_protocol: None,
+            tested_ok: Some(true),
+        })
+        .unwrap();
+
+        let out = app
+            .profile_import_resume_text(ImportResumeTextInput {
+                raw_text: "7 年爬虫与后端开发经验，精通 Python / Go".into(),
+                format: Some(jf_core::profile::ResumeFormat::PlainText),
+                file_name: None,
+                parse_with_ai: true,
+                redact_pii: Some(true),
+            })
+            .await
+            .unwrap();
+
+        assert!(!out.ai_parsed);
+        assert_eq!(out.resume.structured.years_of_experience, 7);
+        assert!(out.resume.structured.skills.iter().any(|s| s == "Python"));
+        let warn = out.warning.expect("must return warning");
+        assert!(
+            !warn.contains("尚未配置 AI 模型"),
+            "unexpected misleading warning: {warn}"
+        );
+        assert!(
+            warn.contains("无法读取已配置的模型 API Key"),
+            "expected key read error guidance, got: {warn}"
+        );
+    }
+
+    #[test]
+    fn structured_resume_deserializes_tolerant_llm_json() {
+        let messy_json = r#"{
+            "name": null,
+            "summary": "资深爬虫与反爬逆向工程师",
+            "years_of_experience": "10年以上",
+            "education": "本科",
+            "target_titles": ["爬虫工程师"],
+            "skills": ["Python", "Scrapy", "JS逆向"],
+            "work_experiences": [
+                {
+                    "company": "某科技公司",
+                    "title": "高级爬虫工程师",
+                    "period": null,
+                    "highlights": null
+                }
+            ],
+            "projects": null,
+            "educations": [
+                {
+                    "school": "某大学",
+                    "major": null,
+                    "degree": "bachelor",
+                    "period": null
+                }
+            ]
+        }"#;
+
+        let parsed: jf_core::profile::StructuredResume =
+            serde_json::from_str(messy_json).expect("must parse messy LLM JSON");
+        assert_eq!(parsed.years_of_experience, 10);
+        assert_eq!(parsed.education, Some(jf_core::domain::Education::Bachelor));
+        assert_eq!(parsed.work_experiences.len(), 1);
+        assert_eq!(parsed.work_experiences[0].period, "");
+        assert!(parsed.projects.is_empty());
+        assert_eq!(
+            parsed.educations[0].degree,
+            jf_core::domain::Education::Bachelor
+        );
+    }
 }

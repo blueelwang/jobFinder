@@ -1,9 +1,118 @@
 //! 简历档案、求职偏好与技术类岗位判定（PRD 2、4.0，SPEC-profile）。
 
+use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 
 use crate::CoreResult;
 use crate::domain::{Education, Preferences, ResumeData};
+
+fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn de_years_of_experience<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct YearsVisitor;
+
+    impl<'de> de::Visitor<'de> for YearsVisitor {
+        type Value = u8;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an integer, float, string containing years, or null")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<u8, E> {
+            Ok(0)
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<u8, E> {
+            Ok(0)
+        }
+
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<u8, E> {
+            Ok(u8::try_from(v.min(60)).unwrap_or(60))
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<u8, E> {
+            if v <= 0 {
+                Ok(0)
+            } else {
+                Ok(u8::try_from(v.min(60)).unwrap_or(60))
+            }
+        }
+
+        fn visit_f64<E: de::Error>(self, v: f64) -> Result<u8, E> {
+            if !v.is_finite() || v <= 0.0 {
+                Ok(0)
+            } else {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Ok((v.round() as u64).min(60) as u8)
+            }
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<u8, E> {
+            let digits: String = s
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if digits.is_empty() {
+                Ok(0)
+            } else {
+                Ok(digits.parse::<u64>().unwrap_or(0).min(60) as u8)
+            }
+        }
+    }
+
+    deserializer.deserialize_any(YearsVisitor)
+}
+
+fn parse_education_str(raw: &str) -> Option<Education> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower == "null" || lower == "none" || lower == "unknown" {
+        return None;
+    }
+    if lower == "doctor" || lower == "phd" || lower == "ph.d" || raw.contains("博士") {
+        return Some(Education::Doctor);
+    }
+    if lower == "master" || raw.contains("硕士") || raw.contains("研究生") {
+        return Some(Education::Master);
+    }
+    if lower == "bachelor" || raw.contains("本科") || raw.contains("学士") || raw.contains("统招本")
+    {
+        return Some(Education::Bachelor);
+    }
+    if lower == "college" || lower == "associate" || raw.contains("大专") || raw.contains("专科")
+    {
+        return Some(Education::College);
+    }
+    if lower == "any" || raw.contains("不限") || raw.contains("高中") || raw.contains("中专")
+    {
+        return Some(Education::Any);
+    }
+    None
+}
+
+fn de_opt_education<'de, D>(deserializer: D) -> Result<Option<Education>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(raw.as_deref().and_then(parse_education_str))
+}
+
+fn de_education<'de, D>(deserializer: D) -> Result<Education, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(de_opt_education(deserializer)?.unwrap_or(Education::Any))
+}
 
 /// 简历文本来源类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,50 +144,68 @@ impl ResumeFormat {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkExperience {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub company: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub title: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub period: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub highlights: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectExperience {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub name: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub role: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub tech_stack: Vec<String>,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub outcomes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EducationEntry {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub school: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub major: String,
+    #[serde(default = "default_education_any", deserialize_with = "de_education")]
     pub degree: Education,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub period: String,
+}
+
+fn default_education_any() -> Education {
+    Education::Any
 }
 
 /// 完整结构化简历档案（PRD PF-2）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructuredResume {
+    #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
     pub summary: Option<String>,
+    #[serde(default, deserialize_with = "de_years_of_experience")]
     pub years_of_experience: u8,
+    #[serde(default, deserialize_with = "de_opt_education")]
     pub education: Option<Education>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub target_titles: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub skills: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub work_experiences: Vec<WorkExperience>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub projects: Vec<ProjectExperience>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub educations: Vec<EducationEntry>,
 }
 

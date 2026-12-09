@@ -9,14 +9,16 @@ use jf_ai::{ChatMessage, ChatRequest, chat_json};
 use jf_core::profile::{
     ProfileRepository, ResumeFormat, ResumeVersion, StructuredResume, UserPreferences, UserProfile,
 };
-use jf_resume::{RedactCounts, extract_from_path, normalize_plain_text, redact_pii};
+use jf_resume::{
+    RedactCounts, extract_basic_structured, extract_from_path, normalize_plain_text, redact_pii,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ai_service::AiService;
 use crate::error::AppErrorPayload;
 
-const AI_PARSE_TIMEOUT: Duration = Duration::from_secs(45);
+const AI_PARSE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_AI_RESUME_CHARS: usize = 16_000;
 
 /// 实时推送给前端的简历导入与解析进度。
@@ -195,7 +197,8 @@ impl ProfileService {
             }
         };
 
-        let mut structured = StructuredResume::default();
+        let basic_fallback = extract_basic_structured(&normalized, input.file_name.as_deref());
+        let mut structured = basic_fallback.clone();
         let mut ai_parsed = false;
         let mut warning = None;
 
@@ -225,7 +228,7 @@ impl ProfileService {
                                 "提示词版本：{RESUME_PARSE_VERSION}\n\n请解析以下简历正文：\n\n{ai_input}"
                             )),
                         ],
-                        max_tokens: Some(2048),
+                        max_tokens: Some(4096),
                         temperature: Some(0.1),
                         json_mode: true,
                     };
@@ -236,27 +239,41 @@ impl ProfileService {
                     )
                     .await
                     {
-                        Ok(Ok((parsed, _))) => {
+                        Ok(Ok((mut parsed, _))) => {
+                            merge_basic_fallback(&mut parsed, &basic_fallback);
                             structured = parsed;
                             ai_parsed = true;
                         }
                         Ok(Err(e)) => {
                             let payload = AppErrorPayload::from_ai(&e, Some(&provider_info));
+                            let reason: String = payload.message.chars().take(120).collect();
                             warning = Some(format!(
-                                "简历原文已保存，但 AI 结构化解析未成功（{}），你仍可手动补充字段或更换更快的模型重试",
-                                payload.code
+                                "已通过本地基础提取填充关键字段并保存简历原文，但 AI 结构化解析未成功（{}：{}），你可以点击「用 AI 重新解析」或更换模型重试",
+                                payload.code, reason
                             ));
                         }
                         Err(_) => {
                             warning = Some(format!(
-                                "简历原文已保存，但 AI 结构化解析超过 {} 秒超时（可能是当前模型响应过慢或为推理模型），你可直接在下方手动补充字段或换用更快的模型重试",
+                                "已通过本地基础提取填充关键字段并保存简历原文，但 AI 结构化解析超过 {} 秒超时（可能是当前模型响应过慢或为推理模型），你可直接修改下方字段或换用更快的模型重试",
                                 AI_PARSE_TIMEOUT.as_secs()
                             ));
                         }
                     }
                 }
-                Err(_) => {
-                    warning = Some("尚未配置 AI 模型，已保存简历原文，配置模型后可一键解析".into());
+                Err(err) => {
+                    warning = Some(match err.code.as_str() {
+                        "ai.not_configured" => {
+                            "尚未配置 AI 模型，已保存简历原文，配置模型后可一键解析".into()
+                        }
+                        "secret.store_error" | "ai.auth" => format!(
+                            "已保存简历原文，但无法读取已配置的模型 API Key（{}）。这通常发生在开发版重新编译后系统钥匙串拒绝旧授权；请前往「模型配置」点击编辑重新保存一次 API Key，然后点击下方「用 AI 重新解析」。",
+                            err.message
+                        ),
+                        _ => format!(
+                            "已保存简历原文，但初始化已配置的 AI 模型失败（{}：{}），请检查「模型配置」后重试",
+                            err.code, err.message
+                        ),
+                    });
                 }
             }
         }
@@ -319,6 +336,28 @@ impl ProfileService {
         target.updated_at = now_unix();
         self.repo.save_resume(&target)?;
         Ok(target)
+    }
+}
+
+fn merge_basic_fallback(parsed: &mut StructuredResume, basic: &StructuredResume) {
+    if parsed.years_of_experience == 0 && basic.years_of_experience > 0 {
+        parsed.years_of_experience = basic.years_of_experience;
+    }
+    if parsed.education.is_none() {
+        parsed.education = basic.education;
+    }
+    if parsed.target_titles.is_empty() && !basic.target_titles.is_empty() {
+        parsed.target_titles = basic.target_titles.clone();
+    }
+    if parsed.skills.is_empty() && !basic.skills.is_empty() {
+        parsed.skills = basic.skills.clone();
+    }
+    if parsed
+        .summary
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
+    {
+        parsed.summary = basic.summary.clone();
     }
 }
 

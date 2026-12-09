@@ -286,7 +286,7 @@ pub fn run() {
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
             let db_path = data_dir.join("jobfinder.sqlite");
-            let secrets = secret_store::create_secret_store();
+            let secrets = secret_store::create_secret_store(&data_dir);
             let browser = Arc::new(browser_port::TauriBrowserPort::new(app.handle().clone()));
             let facade = AppFacade::init_sqlite(&db_path, secrets, browser)
                 .expect("failed to initialize JobFinder core");

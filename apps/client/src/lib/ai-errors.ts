@@ -87,6 +87,14 @@ export function toFriendlyAiError(err: AppErrorPayload, provider?: ProviderInfo)
         action: "retry",
         actionLabel: "重试",
       };
+    case "secret.store_error":
+      return {
+        title: "无法从系统钥匙串读取已保存的 API Key",
+        suggestion:
+          "开发版或更新应用重新签名后，macOS 钥匙串可能会拒绝旧授权。请在「模型配置」点击对应模型的「编辑」，重新粘贴并保存一次 API Key 即可恢复。",
+        action: "retry",
+        actionLabel: "重试",
+      };
     default:
       return {
         title: "连接测试没有通过",

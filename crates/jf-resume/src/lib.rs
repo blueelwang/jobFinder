@@ -1,9 +1,11 @@
 //! 简历文本抽取与敏感信息脱敏（PRD PF-1、PF-5）。
 
+mod basic;
 mod error;
 mod extract;
 mod redact;
 
+pub use basic::extract_basic_structured;
 pub use error::ResumeError;
 pub use extract::{extract_docx_bytes, extract_from_path, normalize_plain_text};
 pub use redact::{RedactCounts, RedactReport, redact_pii};
