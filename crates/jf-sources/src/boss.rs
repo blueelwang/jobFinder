@@ -68,16 +68,17 @@ pub const SEARCH_EXTRACT_SCRIPT: &str = r##"(() => {
     const rawHref = link ? (link.getAttribute("href") || "") : "";
     const idMatch = rawHref.match(/job_detail\/([^./?]+)/);
     const id = idMatch ? idMatch[1] : (card.getAttribute("data-jobid") || "");
-    const title = (card.querySelector(".job-name, .job-title")?.textContent || "").trim();
-    const company = (card.querySelector(".company-name, .boss-name")?.textContent || "").trim();
+    const titleEl = card.querySelector("a.job-name, .job-name");
+    const title = (titleEl?.textContent || "").trim();
+    const company = (card.querySelector(".company-name a, .company-name, .boss-name")?.textContent || "").trim();
     const area = (card.querySelector(".job-area, .company-location")?.textContent || "").trim();
-    const salary = (card.querySelector(".salary, .job-salary")?.textContent || "").trim();
+    const salary = (card.querySelector(".job-salary, .salary")?.textContent || "").trim();
     const tagNodes = Array.from(card.querySelectorAll(".job-info .tag-list li, .job-card-left .tag-list li, .tag-list li"));
     const experience = (tagNodes[0]?.textContent || "").trim();
     const education = (tagNodes[1]?.textContent || "").trim();
-    const skills = Array.from(card.querySelectorAll(".job-card-footer .tag-list li, .job-card-footer span"))
+    const skills = Array.from(card.querySelectorAll(".job-card-footer .tag-list li"))
       .map((el) => (el.textContent || "").trim())
-      .filter(Boolean);
+      .filter((t) => t && t !== company && t !== area && t !== experience && t !== education);
     const companyTags = Array.from(card.querySelectorAll(".company-tag-list li"))
       .map((el) => (el.textContent || "").trim())
       .filter(Boolean);
@@ -105,7 +106,7 @@ pub const SEARCH_EXTRACT_SCRIPT: &str = r##"(() => {
     };
   }).filter((item) => item.id && item.title);
   const nextBtn = document.querySelector(".options-pages a.next, .pagination-area .ui-icon-arrow-right");
-  const hasMore = Boolean(nextBtn && !nextBtn.classList.contains("disabled"));
+  const hasMore = Boolean((nextBtn && !nextBtn.classList.contains("disabled")) || jobs.length >= 10);
   return JSON.stringify({ challenge: false, logged_out: false, has_more: hasMore, jobs });
 })()"##;
 
@@ -418,18 +419,50 @@ fn normalize_optional_text(value: Option<String>) -> Option<String> {
     })
 }
 
+fn contains_pua(s: &str) -> bool {
+    s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
+/// 清理可能混入标题中的 BOSS 私有区加密薪资字符（如 `Go\u{E032}\u{E030}-\u{E033}\u{E035}K`）。
+fn sanitize_title(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(pua_idx) = trimmed
+        .char_indices()
+        .find(|&(_, c)| ('\u{E000}'..='\u{F8FF}').contains(&c))
+        .map(|(i, _)| i)
+    {
+        return trimmed[..pua_idx].trim().to_string();
+    }
+    trimmed.to_string()
+}
+
 fn build_stored_job(source_job_id: SourceJobId, raw: RawBossJob, fetched_at: i64) -> StoredJob {
-    let title = raw.title.trim().to_string();
+    let title = sanitize_title(&raw.title);
     let company = raw.company.trim().to_string();
+    let raw_city_trimmed = raw.city.trim().to_string();
     let (city, district) = split_city_and_district(&raw.city, raw.district);
     let salary = parse_salary(&raw.salary);
+    let salary_note = if salary.is_some() {
+        None
+    } else if contains_pua(&raw.salary) {
+        Some("平台加密，见原站".to_string())
+    } else if raw.salary.contains("面议") {
+        Some("薪资面议".to_string())
+    } else {
+        let s = raw.salary.trim();
+        if s.is_empty() {
+            None
+        } else {
+            Some(s.to_string())
+        }
+    };
     let min_years = parse_min_years(&raw.experience);
     let education = parse_education(&raw.education);
     let skills: Vec<String> = raw
         .skills
         .into_iter()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && s != &company && s != &raw_city_trimmed && s != &city)
         .collect();
     let benefits: Vec<String> = raw
         .benefits
@@ -449,6 +482,7 @@ fn build_stored_job(source_job_id: SourceJobId, raw: RawBossJob, fetched_at: i64
         city,
         district,
         salary,
+        salary_note,
         min_years,
         education,
         skills,
@@ -850,5 +884,32 @@ mod tests {
             bad_json_src.search(&q, 1).await,
             Err(SourceError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn sanitizes_pua_salary_in_title_marks_encrypted_salary_and_cleans_skills() {
+        let json = r#"{
+            "jobs": [{
+                "id": "boss-pua-1",
+                "title": "Go后端研发工程师\uE032\uE030-\uE033\uE035K",
+                "company": "示例科技",
+                "city": "北京·海淀区·西二旗",
+                "salary": "\uE032\uE030-\uE033\uE035K",
+                "experience": "1年以上",
+                "education": "本科",
+                "skills": ["示例科技", "北京·海淀区·西二旗", "Go", "MySQL"],
+                "description": "负责 Go 服务开发"
+            }],
+            "has_more": true
+        }"#;
+
+        let (jobs, has_more) = parse_search_payload(json).unwrap();
+        assert!(has_more);
+        assert_eq!(jobs.len(), 1);
+        let j = &jobs[0].job;
+        assert_eq!(j.title, "Go后端研发工程师");
+        assert!(j.salary.is_none());
+        assert_eq!(j.salary_note.as_deref(), Some("平台加密，见原站"));
+        assert_eq!(j.skills, vec!["Go", "MySQL"]);
     }
 }

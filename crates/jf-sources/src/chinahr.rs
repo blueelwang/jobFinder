@@ -407,6 +407,11 @@ fn build_stored_job(source_job_id: SourceJobId, raw: RawChinaHrJob, fetched_at: 
         city,
         district,
         salary,
+        salary_note: if salary.is_none() && raw.salary.contains("面议") {
+            Some("薪资面议".to_string())
+        } else {
+            None
+        },
         min_years,
         education,
         skills,

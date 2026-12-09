@@ -14,9 +14,9 @@ import {
 } from "../../lib/api";
 import { toFriendlyAiError } from "../../lib/ai-errors";
 
-export function formatSalary(salary: SalaryRange | null): string {
+export function formatSalary(salary: SalaryRange | null, salaryNote?: string | null): string {
   if (!salary) {
-    return "薪资面议";
+    return salaryNote?.trim() || "薪资面议";
   }
   const formatPart = (val: number) => {
     if (val >= 1000) {
@@ -110,7 +110,7 @@ export function JobDetailPanel({
   onOpenModelSettings,
   onGoProfile,
 }: JobDetailPanelProps) {
-  const { stored, score, matched_skills: matchedSkills, mark } = scoredJob;
+  const { stored, score, score_basis: scoreBasis, matched_skills: matchedSkills, mark } = scoredJob;
   const { job } = stored;
 
   const [insight, setInsight] = useState<JobInsightResponse | null>(null);
@@ -280,9 +280,13 @@ export function JobDetailPanel({
             <div className="config-title-row">
               <h2 style={{ margin: 0, fontSize: "1.35rem" }}>{job.title}</h2>
               <span className="badge">{formatSourceName(job.source)}</span>
-              <span className={`badge ${scoreBadgeClass(score.total)}`}>
-                规则匹配 {score.total} 分
-              </span>
+              {score ? (
+                <span className={`badge ${scoreBadgeClass(score.total)}`}>
+                  {scoreBasis === "prefs_only" ? "偏好匹配" : "规则匹配"} {score.total} 分
+                </span>
+              ) : (
+                <span className="badge status-muted">未上传简历，暂未计算匹配分</span>
+              )}
             </div>
             <p style={{ margin: "0.35rem 0 0", fontWeight: 600 }}>
               {job.company}
@@ -294,8 +298,15 @@ export function JobDetailPanel({
             </p>
           </div>
           <div style={{ textAlign: "right" }}>
-            <div style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--accent)" }}>
-              {formatSalary(job.salary)}
+            <div
+              style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--accent)" }}
+              title={
+                !job.salary && job.salary_note?.includes("加密")
+                  ? "BOSS 直聘对列表页薪资做了字体加密保护，点击「去原平台沟通 / 投递」可直接查看明文薪资"
+                  : undefined
+              }
+            >
+              {formatSalary(job.salary, job.salary_note)}
             </div>
             <div className="muted" style={{ fontSize: "0.85rem" }}>
               {job.city}

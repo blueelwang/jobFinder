@@ -55,6 +55,9 @@ pub struct Job {
     pub city: String,
     pub district: Option<String>,
     pub salary: Option<SalaryRange>,
+    /// 当无法解析为数字区间时的薪资说明（如「平台加密，见原站」或「薪资面议」）。
+    #[serde(default)]
+    pub salary_note: Option<String>,
     /// 要求的最低工作年限；`None` 表示不限。
     pub min_years: Option<u8>,
     pub education: Education,

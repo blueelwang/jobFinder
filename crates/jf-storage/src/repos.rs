@@ -767,6 +767,7 @@ mod tests {
                     max: 40_000,
                     months: 14,
                 }),
+                salary_note: None,
                 min_years: Some(3),
                 education: Education::Bachelor,
                 skills: vec!["Rust".into()],

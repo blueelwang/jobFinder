@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jf_core::domain::{Education, Job, SalaryRange, SourceId, SourceJobId};
-use jf_core::features::{JobMark, JobMarkKind, JobRepository, ScoredJob, StoredJob};
-use jf_core::matching::{Weights, score};
+use jf_core::features::{JobMark, JobMarkKind, JobRepository, ScoreBasis, ScoredJob, StoredJob};
+use jf_core::matching::{Weights, score_honest};
 use jf_core::ports::{BrowserPort, JobQuery, SessionStatus, SourceError};
 use jf_core::profile::{ProfileRepository, is_tech_role, job_dedup_key};
 use jf_sources::{SourceDescriptor, SourceRegistry, builtin_sources};
@@ -213,6 +213,7 @@ impl JobService {
                 city: city.to_string(),
                 district: input.district,
                 salary,
+                salary_note: None,
                 min_years: input.min_years,
                 education: input.education.unwrap_or(Education::Any),
                 skills: input.skills,
@@ -299,9 +300,11 @@ impl JobService {
         let resume_data = profile
             .current_resume
             .as_ref()
-            .map(|r| r.structured.to_matching_data())
-            .unwrap_or_default();
+            .map(|r| r.structured.to_matching_data());
         let prefs = profile.preferences.to_matching_prefs();
+        let has_prefs =
+            !prefs.keywords.is_empty() || !prefs.cities.is_empty() || prefs.salary.is_some();
+        let prefs_opt = if has_prefs { Some(&prefs) } else { None };
         let weights = Weights::default();
 
         let marks: HashMap<String, JobMark> = self
@@ -312,10 +315,9 @@ impl JobService {
             .collect();
 
         let resume_skills_lower: HashSet<String> = resume_data
-            .skills
-            .iter()
-            .map(|s| s.trim().to_lowercase())
-            .collect();
+            .as_ref()
+            .map(|r| r.skills.iter().map(|s| s.trim().to_lowercase()).collect())
+            .unwrap_or_default();
 
         let kw = filter
             .keyword
@@ -365,7 +367,8 @@ impl JobService {
                 }
             }
 
-            let match_score = score(&item.job, &resume_data, &prefs, &weights);
+            let (match_score, score_basis) =
+                score_honest(&item.job, resume_data.as_ref(), prefs_opt, &weights);
             let matched_skills = item
                 .job
                 .skills
@@ -377,17 +380,19 @@ impl JobService {
             scored.push(ScoredJob {
                 stored: item,
                 score: match_score,
+                score_basis,
                 matched_skills,
                 mark,
             });
         }
 
+        let total_of = |j: &ScoredJob| j.score.as_ref().map(|s| s.total).unwrap_or(0);
         match filter.sort_by.as_deref() {
             Some("salary") => {
                 scored.sort_by(|a, b| {
                     let sb = b.stored.job.salary.map(|s| s.max).unwrap_or(0);
                     let sa = a.stored.job.salary.map(|s| s.max).unwrap_or(0);
-                    sb.cmp(&sa).then_with(|| b.score.total.cmp(&a.score.total))
+                    sb.cmp(&sa).then_with(|| total_of(b).cmp(&total_of(a)))
                 });
             }
             Some("latest") => {
@@ -395,9 +400,11 @@ impl JobService {
             }
             _ => {
                 scored.sort_by(|a, b| {
-                    b.score
-                        .total
-                        .cmp(&a.score.total)
+                    let rank_a = usize::from(a.score_basis != ScoreBasis::None);
+                    let rank_b = usize::from(b.score_basis != ScoreBasis::None);
+                    rank_b
+                        .cmp(&rank_a)
+                        .then_with(|| total_of(b).cmp(&total_of(a)))
                         .then_with(|| b.stored.fetched_at.cmp(&a.stored.fetched_at))
                 });
             }

@@ -114,6 +114,7 @@ const SAMPLE_JOBS: api.ScoredJob[] = [
         education: 1.0,
       },
     },
+    score_basis: "full",
     matched_skills: ["Rust", "Tokio"],
     mark: null,
   },

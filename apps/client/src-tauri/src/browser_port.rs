@@ -244,13 +244,31 @@ impl BrowserPort for TauriBrowserPort {
     window.__jfSendChunk(reqId, 0);
   }}
   var attempts = 0;
-  var maxAttempts = 12;
+  var maxAttempts = 14;
+  var scrollRounds = 0;
+  var lastJobCount = 0;
+  function scrollForMore() {{
+    window.scrollTo(0, document.body.scrollHeight);
+    var containers = document.querySelectorAll(".rec-job-list, .search-job-result, .job-list-container");
+    for (var i = 0; i < containers.length; i++) {{
+      containers[i].scrollTop = containers[i].scrollHeight;
+    }}
+  }}
   function isReady(raw) {{
     try {{
       var p = JSON.parse(raw);
       if (p.challenge || p.logged_out || p.logged_in === true) return true;
-      if (Array.isArray(p.jobs) && p.jobs.length > 0) return true;
       if (typeof p.title === "string" && p.title.length > 0) return true;
+      if (Array.isArray(p.jobs) && p.jobs.length > 0) {{
+        // 针对无限滚动列表（如 BOSS 直聘默认首屏仅 15 条），温和向下滚动最多 2 次加载约 30 条
+        if (p.jobs.length < 28 && scrollRounds < 2 && p.jobs.length !== lastJobCount) {{
+          lastJobCount = p.jobs.length;
+          scrollRounds += 1;
+          scrollForMore();
+          return false;
+        }}
+        return true;
+      }}
       var txt = (document.body && document.body.innerText) || "";
       if (/没有找到|暂无相关|换个关键词/.test(txt)) return true;
     }} catch (_) {{}}
@@ -268,7 +286,7 @@ impl BrowserPort for TauriBrowserPort {
     if (isReady(raw) || attempts >= maxAttempts) {{
       dispatch(raw);
     }} else {{
-      setTimeout(runOnce, 500);
+      setTimeout(runOnce, scrollRounds > 0 ? 1100 : 500);
     }}
   }}
   runOnce();

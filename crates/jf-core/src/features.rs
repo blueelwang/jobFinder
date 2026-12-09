@@ -58,10 +58,23 @@ pub struct StoredJob {
     pub fetched_at: i64,
 }
 
+/// 匹配分的计算依据，避免未上传简历时展示误导性的默认分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoreBasis {
+    /// 既未上传简历也未设置求职偏好，不展示匹配分
+    None,
+    /// 仅根据求职偏好（关键词 / 城市 / 薪资）计算
+    PrefsOnly,
+    /// 基于已上传简历与求职偏好综合计算
+    Full,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScoredJob {
     pub stored: StoredJob,
-    pub score: MatchScore,
+    pub score: Option<MatchScore>,
+    pub score_basis: ScoreBasis,
     pub matched_skills: Vec<String>,
     pub mark: Option<JobMark>,
 }

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{Job, Preferences, ResumeData};
+use crate::features::ScoreBasis;
 
 /// 各维度权重，总和不要求为 1（内部会归一化）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +75,113 @@ pub fn score(job: &Job, resume: &ResumeData, prefs: &Preferences, w: &Weights) -
         total,
         breakdown: b,
     }
+}
+
+/// 诚实计分：未上传简历且未设置任何求职偏好时返回 `None`；
+/// 仅设置偏好时只用偏好维度计分；已知薪资缺失（如平台加密）时不参与分母稀释。
+pub fn score_honest(
+    job: &Job,
+    resume: Option<&ResumeData>,
+    prefs: Option<&Preferences>,
+    w: &Weights,
+) -> (Option<MatchScore>, ScoreBasis) {
+    let has_prefs =
+        prefs.is_some_and(|p| !p.keywords.is_empty() || !p.cities.is_empty() || p.salary.is_some());
+    let has_resume = resume.is_some();
+
+    if !has_resume && !has_prefs {
+        return (None, ScoreBasis::None);
+    }
+
+    let empty_resume = ResumeData::default();
+    let empty_prefs = Preferences::default();
+    let r = resume.unwrap_or(&empty_resume);
+    let p = prefs.unwrap_or(&empty_prefs);
+
+    let mut weighted_sum = 0.0;
+    let mut weight_total = 0.0;
+
+    let skills = if has_resume && !job.skills.is_empty() {
+        let s = skills_score(job, r);
+        weighted_sum += s * w.skills;
+        weight_total += w.skills;
+        s
+    } else {
+        0.0
+    };
+
+    let keywords = if !p.keywords.is_empty() {
+        let s = keywords_score(job, p);
+        weighted_sum += s * w.keywords;
+        weight_total += w.keywords;
+        s
+    } else {
+        0.0
+    };
+
+    let city = if !p.cities.is_empty() {
+        let s = city_score(job, p);
+        weighted_sum += s * w.city;
+        weight_total += w.city;
+        s
+    } else {
+        0.0
+    };
+
+    let salary = if job.salary.is_some() && p.salary.is_some() {
+        let s = salary_score(job, p);
+        weighted_sum += s * w.salary;
+        weight_total += w.salary;
+        s
+    } else {
+        0.0
+    };
+
+    let experience = if has_resume && job.min_years.is_some() {
+        let s = experience_score(job, r);
+        weighted_sum += s * w.experience;
+        weight_total += w.experience;
+        s
+    } else {
+        0.0
+    };
+
+    let education = if has_resume && r.education.is_some() {
+        let s = education_score(job, r);
+        weighted_sum += s * w.education;
+        weight_total += w.education;
+        s
+    } else {
+        0.0
+    };
+
+    if weight_total <= 0.0 {
+        return (None, ScoreBasis::None);
+    }
+
+    let total = (weighted_sum / weight_total * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    let basis = if has_resume {
+        ScoreBasis::Full
+    } else {
+        ScoreBasis::PrefsOnly
+    };
+
+    (
+        Some(MatchScore {
+            total,
+            breakdown: Breakdown {
+                skills,
+                keywords,
+                city,
+                salary,
+                experience,
+                education,
+            },
+        }),
+        basis,
+    )
 }
 
 fn normalize(s: &str) -> String {
@@ -167,6 +275,7 @@ mod tests {
                 max: 40_000,
                 months: 14,
             }),
+            salary_note: None,
             min_years: Some(3),
             education: Education::Bachelor,
             skills: vec![
@@ -274,5 +383,21 @@ mod tests {
             education: 0.0,
         };
         assert_eq!(score(&job(), &resume(), &prefs(), &w).total, 0);
+    }
+
+    #[test]
+    fn honest_score_is_none_without_resume_or_prefs() {
+        let (s, basis) = score_honest(&job(), None, None, &Weights::default());
+        assert!(s.is_none());
+        assert_eq!(basis, ScoreBasis::None);
+
+        let (s2, basis2) = score_honest(&job(), None, Some(&prefs()), &Weights::default());
+        assert!(s2.is_some());
+        assert_eq!(basis2, ScoreBasis::PrefsOnly);
+
+        let (s3, basis3) =
+            score_honest(&job(), Some(&resume()), Some(&prefs()), &Weights::default());
+        assert!(s3.is_some());
+        assert_eq!(basis3, ScoreBasis::Full);
     }
 }

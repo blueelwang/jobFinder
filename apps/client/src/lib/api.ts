@@ -220,6 +220,7 @@ export interface Job {
   city: string;
   district: string | null;
   salary: SalaryRange | null;
+  salary_note?: string | null;
   min_years: number | null;
   education: Education;
   skills: string[];
@@ -261,9 +262,12 @@ export interface JobMark {
   updated_at: number;
 }
 
+export type ScoreBasis = "none" | "prefs_only" | "full";
+
 export interface ScoredJob {
   stored: StoredJob;
-  score: MatchScore;
+  score: MatchScore | null;
+  score_basis: ScoreBasis;
   matched_skills: string[];
   mark: JobMark | null;
 }

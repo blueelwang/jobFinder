@@ -580,7 +580,7 @@ mod tests {
             .unwrap();
         assert_eq!(search_res.jobs.len(), 1);
         let job_id = search_res.jobs[0].stored.id.clone();
-        assert!(search_res.jobs[0].score.total >= 85);
+        assert!(search_res.jobs[0].score.as_ref().unwrap().total >= 85);
 
         // 收藏职位
         app.job_mark(JobMarkInput {

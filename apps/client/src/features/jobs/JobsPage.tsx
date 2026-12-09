@@ -115,6 +115,8 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
   const [searchKeyword, setSearchKeyword] = useState("");
   const [searchCity, setSearchCity] = useState("");
   const [searching, setSearching] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMoreRemote, setHasMoreRemote] = useState(false);
   const [searchMessage, setSearchMessage] = useState<{
     type: "ok" | "error";
     text: string;
@@ -282,8 +284,7 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
     }
   };
 
-  const handleSearch = async (e: FormEvent) => {
-    e.preventDefault();
+  const runRemoteSearch = async (targetPage: number) => {
     const kw = searchKeyword.trim();
     if (!kw) {
       setSearchMessage({
@@ -300,11 +301,13 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
         source_id: activeSource.id,
         keyword: kw,
         city: searchCity.trim() || undefined,
-        page: 1,
+        page: targetPage,
       });
+      setCurrentPage(targetPage);
+      setHasMoreRemote(res.has_more);
       setSearchMessage({
         type: "ok",
-        text: `已从 ${activeSource.name} 拉取 ${res.fetched_count} 条技术岗位${res.has_more ? "（可继续翻页或细化关键词）" : ""}。`,
+        text: `已从 ${activeSource.name} 第 ${targetPage} 页拉取 ${res.fetched_count} 条技术岗位并合并到本地列表${res.has_more ? "。" : "（已无更多结果）。"}`,
       });
       await loadCachedJobs();
     } catch (err) {
@@ -315,6 +318,11 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
     } finally {
       setSearching(false);
     }
+  };
+
+  const handleSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    await runRemoteSearch(1);
   };
 
   const handleManualImport = async (e: FormEvent) => {
@@ -374,7 +382,9 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
       setManualDescription("");
       setManualFeedback({
         type: "ok",
-        text: `已导入「${created.stored.job.title}」，当前规则匹配分 ${created.score.total} 分。`,
+        text: created.score
+          ? `已导入「${created.stored.job.title}」，当前规则匹配分 ${created.score.total} 分。`
+          : `已导入「${created.stored.job.title}」（上传简历后可自动计算匹配分）。`,
       });
     } catch (err) {
       setManualFeedback({
@@ -578,14 +588,35 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
         </form>
 
         {searchMessage && (
-          <p
-            className={searchMessage.type === "ok" ? "inline-ok" : "inline-err"}
-            role={searchMessage.type === "ok" ? "status" : "alert"}
-            style={{ marginTop: "0.65rem" }}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "0.75rem",
+              flexWrap: "wrap",
+              marginTop: "0.65rem",
+            }}
           >
-            {searchMessage.type === "ok" ? "✅ " : "❌ "}
-            {searchMessage.text}
-          </p>
+            <p
+              className={searchMessage.type === "ok" ? "inline-ok" : "inline-err"}
+              role={searchMessage.type === "ok" ? "status" : "alert"}
+              style={{ margin: 0 }}
+            >
+              {searchMessage.type === "ok" ? "✅ " : "❌ "}
+              {searchMessage.text}
+            </p>
+            {searchMessage.type === "ok" && hasMoreRemote && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={searching}
+                onClick={() => void runRemoteSearch(currentPage + 1)}
+              >
+                {searching ? "拉取中..." : `继续拉取第 ${currentPage + 1} 页`}
+              </button>
+            )}
+          </div>
         )}
 
         {/* 手动添加 JD 折叠区 */}
@@ -963,7 +994,13 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
       ) : (
         <ul className="config-list" aria-label="缓存职位列表">
           {jobs.map((item) => {
-            const { stored, score, matched_skills: matchedSkills, mark } = item;
+            const {
+              stored,
+              score,
+              score_basis: scoreBasis,
+              matched_skills: matchedSkills,
+              mark,
+            } = item;
             const { job } = stored;
             const matchedSet = new Set(matchedSkills.map((s) => s.trim().toLowerCase()));
             const isExpanded = Boolean(expandedScoreIds[stored.id]);
@@ -1026,31 +1063,55 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
                       gap: "0.35rem",
                     }}
                   >
-                    <strong style={{ fontSize: "1.08rem", color: "var(--accent)" }}>
-                      {formatSalary(job.salary)}
+                    <strong
+                      style={{ fontSize: "1.08rem", color: "var(--accent)" }}
+                      title={
+                        !job.salary && job.salary_note?.includes("加密")
+                          ? "BOSS 直聘对列表页薪资做了字体加密保护，点击详情中的「去原平台沟通 / 投递」可直接查看明文薪资"
+                          : undefined
+                      }
+                    >
+                      {formatSalary(job.salary, job.salary_note)}
                     </strong>
                     <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                      <span
-                        className={`badge ${scoreBadgeClass(score.total)}`}
-                        title={breakdownTooltip(score.breakdown)}
-                      >
-                        匹配 {score.total} 分
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ padding: "0.15rem 0.45rem", fontSize: "0.76rem" }}
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleBreakdown(stored.id)}
-                      >
-                        {isExpanded ? "收起明细" : "得分明细"}
-                      </button>
+                      {score ? (
+                        <>
+                          <span
+                            className={`badge ${scoreBadgeClass(score.total)}`}
+                            title={
+                              scoreBasis === "prefs_only"
+                                ? `仅按求职偏好计算（上传简历后更准确）\n${breakdownTooltip(score.breakdown)}`
+                                : breakdownTooltip(score.breakdown)
+                            }
+                          >
+                            {scoreBasis === "prefs_only" ? "偏好匹配" : "匹配"} {score.total} 分
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ padding: "0.15rem 0.45rem", fontSize: "0.76rem" }}
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleBreakdown(stored.id)}
+                          >
+                            {isExpanded ? "收起明细" : "得分明细"}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: "0.15rem 0.55rem", fontSize: "0.78rem" }}
+                          onClick={onGoProfile}
+                        >
+                          上传简历后查看匹配分
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
 
                 {/* 6 维度得分明细（PRD JL-10） */}
-                {isExpanded && (
+                {isExpanded && score && (
                   <div
                     aria-label="匹配分六维度明细"
                     style={{
@@ -1180,6 +1241,19 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
             );
           })}
         </ul>
+      )}
+
+      {hasMoreRemote && jobs.length > 0 && (
+        <div style={{ display: "flex", justifyContent: "center", marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={searching}
+            onClick={() => void runRemoteSearch(currentPage + 1)}
+          >
+            {searching ? "正在拉取下一页..." : `拉取更多职位（第 ${currentPage + 1} 页）`}
+          </button>
+        </div>
       )}
     </section>
   );
