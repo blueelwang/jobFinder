@@ -6,7 +6,10 @@ use std::sync::Mutex;
 use jf_core::{CoreError, CoreResult};
 use rusqlite::Connection;
 
-const MIGRATIONS: &[(i32, &str)] = &[(1, include_str!("../migrations/0001_ai_configs.sql"))];
+const MIGRATIONS: &[(i32, &str)] = &[
+    (1, include_str!("../migrations/0001_ai_configs.sql")),
+    (2, include_str!("../migrations/0002_core_tables.sql")),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageConfig {
@@ -111,7 +114,7 @@ mod tests {
                         .map_err(|e| CoreError::Storage(e.to_string()))
                 })
                 .unwrap();
-            assert_eq!(v, 1);
+            assert_eq!(v, 2);
         }
 
         // 第二次打开应幂等通过

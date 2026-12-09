@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "JobFinder 主窗口最小权限集（仅允许打开 https:// 外部链接）",
+  "description": "JobFinder 主窗口最小权限集（仅允许打开 https:// 外部链接与选择本地简历文件）",
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "dialog:allow-open",
     {
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://**" }]

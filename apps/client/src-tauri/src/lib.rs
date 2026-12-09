@@ -2,20 +2,32 @@
 //!
 //! 约束：本文件只做参数转发与平台壳初始化，不编写业务逻辑（ARCHITECTURE 第 9 节）。
 
+mod browser_port;
 mod secret_store;
+
+use std::sync::Arc;
 
 use jf_ai::{ModelOption, ProviderInfo, TestResult};
 use jf_app::{
-    AppErrorPayload, AppFacade, AppInfo, FetchModelsInput, SaveConfigInput, TestConnectionInput,
-    ValidateKeyResult,
+    AppErrorPayload, AppFacade, AppInfo, FetchModelsInput, ImportResumeFileInput,
+    ImportResumeOutput, ImportResumeTextInput, JobAnalyzeInput, JobInsightResponse, JobListFilter,
+    JobMarkInput, JobSearchInput, JobSearchResponse, ManualJobInput, QuizGenerateInput,
+    QuizSubmitInput, ResumeReviewInput, ResumeReviewResponse, SaveConfigInput, SkillMapInput,
+    TestConnectionInput, UpdateResumeInput, ValidateKeyResult,
 };
 use jf_core::ai::AiConfigRecord;
+use jf_core::features::{JobMark, QuizAttemptReport, QuizRecord, ScoredJob, SkillMapReport};
+use jf_core::ports::SessionStatus;
+use jf_core::profile::{ResumeVersion, UserPreferences, UserProfile};
+use jf_sources::SourceDescriptor;
 use tauri::{Manager, State};
 
 #[tauri::command]
 fn app_info(app: State<'_, AppFacade>) -> AppInfo {
     app.app_info()
 }
+
+// ---------- ai-gateway ----------
 
 #[tauri::command]
 fn ai_list_providers(app: State<'_, AppFacade>) -> Vec<ProviderInfo> {
@@ -76,10 +88,190 @@ fn ai_delete_config(
     app.ai_delete_config(&config_id)
 }
 
+// ---------- profile ----------
+
+#[tauri::command]
+fn profile_get(app: State<'_, AppFacade>) -> Result<UserProfile, AppErrorPayload> {
+    app.profile_get()
+}
+
+#[tauri::command]
+fn prefs_set(
+    app: State<'_, AppFacade>,
+    prefs: UserPreferences,
+) -> Result<UserProfile, AppErrorPayload> {
+    app.prefs_set(prefs)
+}
+
+#[tauri::command]
+async fn profile_import_resume_file(
+    app: State<'_, AppFacade>,
+    input: ImportResumeFileInput,
+) -> Result<ImportResumeOutput, AppErrorPayload> {
+    app.profile_import_resume_file(input).await
+}
+
+#[tauri::command]
+async fn profile_import_resume_text(
+    app: State<'_, AppFacade>,
+    input: ImportResumeTextInput,
+) -> Result<ImportResumeOutput, AppErrorPayload> {
+    app.profile_import_resume_text(input).await
+}
+
+#[tauri::command]
+fn profile_update_resume(
+    app: State<'_, AppFacade>,
+    input: UpdateResumeInput,
+) -> Result<ResumeVersion, AppErrorPayload> {
+    app.profile_update_resume(input)
+}
+
+// ---------- job-source & job-list ----------
+
+#[tauri::command]
+fn source_list(app: State<'_, AppFacade>) -> Vec<SourceDescriptor> {
+    app.source_list()
+}
+
+#[tauri::command]
+async fn source_login(app: State<'_, AppFacade>, source_id: String) -> Result<(), AppErrorPayload> {
+    app.source_login(&source_id).await
+}
+
+#[tauri::command]
+async fn source_session(
+    app: State<'_, AppFacade>,
+    source_id: String,
+) -> Result<SessionStatus, AppErrorPayload> {
+    app.source_session(&source_id).await
+}
+
+#[tauri::command]
+async fn jobs_search(
+    app: State<'_, AppFacade>,
+    input: JobSearchInput,
+) -> Result<JobSearchResponse, AppErrorPayload> {
+    app.jobs_search(input).await
+}
+
+#[tauri::command]
+fn jobs_list_cached(
+    app: State<'_, AppFacade>,
+    filter: JobListFilter,
+) -> Result<Vec<ScoredJob>, AppErrorPayload> {
+    app.jobs_list_cached(filter)
+}
+
+#[tauri::command]
+fn jobs_import_manual(
+    app: State<'_, AppFacade>,
+    input: ManualJobInput,
+) -> Result<ScoredJob, AppErrorPayload> {
+    app.jobs_import_manual(input)
+}
+
+#[tauri::command]
+async fn job_detail(
+    app: State<'_, AppFacade>,
+    job_id: String,
+    refresh_remote: bool,
+) -> Result<ScoredJob, AppErrorPayload> {
+    app.job_detail(&job_id, refresh_remote).await
+}
+
+#[tauri::command]
+fn job_mark(
+    app: State<'_, AppFacade>,
+    input: JobMarkInput,
+) -> Result<Vec<JobMark>, AppErrorPayload> {
+    app.job_mark(input)
+}
+
+// ---------- resume-review & job-insight ----------
+
+#[tauri::command]
+async fn resume_review(
+    app: State<'_, AppFacade>,
+    input: ResumeReviewInput,
+) -> Result<ResumeReviewResponse, AppErrorPayload> {
+    app.resume_review(input).await
+}
+
+#[tauri::command]
+fn resume_review_history(
+    app: State<'_, AppFacade>,
+) -> Result<Vec<ResumeReviewResponse>, AppErrorPayload> {
+    app.resume_review_history()
+}
+
+#[tauri::command]
+async fn job_analyze(
+    app: State<'_, AppFacade>,
+    input: JobAnalyzeInput,
+) -> Result<JobInsightResponse, AppErrorPayload> {
+    app.job_analyze(input).await
+}
+
+#[tauri::command]
+fn job_insight_latest(
+    app: State<'_, AppFacade>,
+    job_id: String,
+) -> Result<Option<JobInsightResponse>, AppErrorPayload> {
+    app.job_insight_latest(&job_id)
+}
+
+// ---------- skill-map ----------
+
+#[tauri::command]
+async fn skill_map_generate(
+    app: State<'_, AppFacade>,
+    input: SkillMapInput,
+) -> Result<SkillMapReport, AppErrorPayload> {
+    app.skill_map_generate(input).await
+}
+
+#[tauri::command]
+fn skill_map_list(app: State<'_, AppFacade>) -> Result<Vec<SkillMapReport>, AppErrorPayload> {
+    app.skill_map_list()
+}
+
+// ---------- skill-quiz ----------
+
+#[tauri::command]
+async fn quiz_generate(
+    app: State<'_, AppFacade>,
+    input: QuizGenerateInput,
+) -> Result<QuizRecord, AppErrorPayload> {
+    app.quiz_generate(input).await
+}
+
+#[tauri::command]
+fn quiz_list(app: State<'_, AppFacade>) -> Result<Vec<QuizRecord>, AppErrorPayload> {
+    app.quiz_list()
+}
+
+#[tauri::command]
+async fn quiz_submit(
+    app: State<'_, AppFacade>,
+    input: QuizSubmitInput,
+) -> Result<QuizAttemptReport, AppErrorPayload> {
+    app.quiz_submit(input).await
+}
+
+#[tauri::command]
+fn quiz_attempts(
+    app: State<'_, AppFacade>,
+    quiz_id: Option<String>,
+) -> Result<Vec<QuizAttemptReport>, AppErrorPayload> {
+    app.quiz_attempts(quiz_id.as_deref())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -87,7 +279,8 @@ pub fn run() {
                 .expect("failed to resolve app data dir");
             let db_path = data_dir.join("jobfinder.sqlite");
             let secrets = secret_store::create_secret_store();
-            let facade = AppFacade::init_sqlite(&db_path, secrets)
+            let browser = Arc::new(browser_port::TauriBrowserPort::new(app.handle().clone()));
+            let facade = AppFacade::init_sqlite(&db_path, secrets, browser)
                 .expect("failed to initialize JobFinder core");
             app.manage(facade);
             Ok(())
@@ -101,7 +294,30 @@ pub fn run() {
             ai_test_connection,
             ai_save_config,
             ai_set_default_config,
-            ai_delete_config
+            ai_delete_config,
+            profile_get,
+            prefs_set,
+            profile_import_resume_file,
+            profile_import_resume_text,
+            profile_update_resume,
+            source_list,
+            source_login,
+            source_session,
+            jobs_search,
+            jobs_list_cached,
+            jobs_import_manual,
+            job_detail,
+            job_mark,
+            resume_review,
+            resume_review_history,
+            job_analyze,
+            job_insight_latest,
+            skill_map_generate,
+            skill_map_list,
+            quiz_generate,
+            quiz_list,
+            quiz_submit,
+            quiz_attempts
         ])
         .run(tauri::generate_context!())
         .expect("error while running JobFinder");

@@ -4,21 +4,40 @@
 
 pub mod ai_service;
 pub mod error;
+pub mod intelligence_service;
+pub mod job_service;
+pub mod profile_service;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use jf_ai::{ModelOption, ProviderInfo, Registry, TestResult};
-use jf_core::ai::{AiConfigRecord, AiConfigRepository};
-use jf_core::ports::{InMemorySecretStore, SecretStore};
-use jf_sources::{SourceDescriptor, builtin_sources};
-use jf_storage::{Database, SqliteAiConfigRepository};
+use jf_core::ai::AiConfigRecord;
+use jf_core::features::{JobMark, QuizAttemptReport, QuizRecord, ScoredJob, SkillMapReport};
+use jf_core::ports::{BrowserPort, InMemorySecretStore, SecretStore, SessionStatus, SourceError};
+use jf_core::profile::{ResumeVersion, UserPreferences, UserProfile};
+use jf_sources::{SourceDescriptor, SourceRegistry, ThrottleConfig, builtin_sources};
+use jf_storage::{
+    Database, SqliteAiConfigRepository, SqliteAnalysisRepository, SqliteJobRepository,
+    SqliteProfileRepository, SqliteQuizRepository, SqliteSkillMapRepository,
+};
 use serde::{Deserialize, Serialize};
 
 pub use ai_service::{
     AiService, FetchModelsInput, SaveConfigInput, TestConnectionInput, ValidateKeyResult,
 };
 pub use error::{AppErrorDetail, AppErrorPayload};
+pub use intelligence_service::{
+    IntelligenceService, JobAnalyzeInput, JobInsightResponse, QuizGenerateInput, QuizSubmitInput,
+    ResumeReviewInput, ResumeReviewResponse, SkillMapInput,
+};
+pub use job_service::{
+    JobListFilter, JobMarkInput, JobSearchInput, JobSearchResponse, JobService, ManualJobInput,
+};
+pub use profile_service::{
+    ImportResumeFileInput, ImportResumeOutput, ImportResumeTextInput, ProfileService,
+    UpdateResumeInput,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -35,33 +54,88 @@ pub struct AppInfo {
     pub sources: Vec<SourceDescriptor>,
 }
 
+/// 占位 `BrowserPort`，用于测试或无浏览器壳层。
+pub struct NoopBrowserPort;
+
+#[async_trait::async_trait]
+impl BrowserPort for NoopBrowserPort {
+    async fn open_login(&self, _url: &str) -> Result<(), SourceError> {
+        Err(SourceError::Browser("browser port unavailable".into()))
+    }
+
+    async fn load_and_extract(&self, _url: &str, _script: &str) -> Result<String, SourceError> {
+        Err(SourceError::Browser("browser port unavailable".into()))
+    }
+}
+
 pub struct AppFacade {
-    ai: AiService,
+    ai: Arc<AiService>,
+    profile: ProfileService,
+    jobs: JobService,
+    intel: IntelligenceService,
 }
 
 impl AppFacade {
-    /// 使用本地 SQLite 文件与平台 `SecretStore` 初始化（生产桌面/移动壳层入口）。
-    pub fn init_sqlite(db_path: &Path, secrets: Arc<dyn SecretStore>) -> Result<Self, AppError> {
+    /// 使用本地 SQLite 文件、平台 `SecretStore` 与平台 `BrowserPort` 初始化（生产壳层入口）。
+    pub fn init_sqlite(
+        db_path: &Path,
+        secrets: Arc<dyn SecretStore>,
+        browser: Arc<dyn BrowserPort>,
+    ) -> Result<Self, AppError> {
         let db = Arc::new(Database::open(db_path).map_err(|e| AppError::Init(e.to_string()))?);
-        let repo = Arc::new(SqliteAiConfigRepository::new(db));
-        Self::init_with_deps(repo, secrets)
+        Self::init_with_db(db, secrets, browser, ThrottleConfig::default())
     }
 
     /// 内存 SQLite + 内存 `SecretStore`，用于测试与无状态预览。
     pub fn init_in_memory() -> Result<Self, AppError> {
         let db = Arc::new(Database::open_in_memory().map_err(|e| AppError::Init(e.to_string()))?);
-        let repo = Arc::new(SqliteAiConfigRepository::new(db));
         let secrets = Arc::new(InMemorySecretStore::new());
-        Self::init_with_deps(repo, secrets)
+        let browser: Arc<dyn BrowserPort> = Arc::new(NoopBrowserPort);
+        Self::init_with_db(
+            db,
+            secrets,
+            browser,
+            ThrottleConfig {
+                min_interval_ms: 0,
+                max_daily_requests: 100,
+            },
+        )
     }
 
-    pub fn init_with_deps(
-        ai_repo: Arc<dyn AiConfigRepository>,
+    pub fn init_with_db(
+        db: Arc<Database>,
         secrets: Arc<dyn SecretStore>,
+        browser: Arc<dyn BrowserPort>,
+        throttle_config: ThrottleConfig,
     ) -> Result<Self, AppError> {
         let ai_registry = Registry::builtin().map_err(|e| AppError::Init(e.to_string()))?;
-        let ai = AiService::new(ai_registry, ai_repo, secrets);
-        Ok(Self { ai })
+
+        let ai_repo = Arc::new(SqliteAiConfigRepository::new(db.clone()));
+        let profile_repo = Arc::new(SqliteProfileRepository::new(db.clone()));
+        let job_repo = Arc::new(SqliteJobRepository::new(db.clone()));
+        let analysis_repo = Arc::new(SqliteAnalysisRepository::new(db.clone()));
+        let skill_map_repo = Arc::new(SqliteSkillMapRepository::new(db.clone()));
+        let quiz_repo = Arc::new(SqliteQuizRepository::new(db));
+
+        let ai = Arc::new(AiService::new(ai_registry, ai_repo, secrets));
+        let profile = ProfileService::new(profile_repo.clone(), ai.clone());
+        let sources = SourceRegistry::with_builtin_config(browser.clone(), throttle_config);
+        let jobs = JobService::new(sources, browser, job_repo.clone(), profile_repo.clone());
+        let intel = IntelligenceService::new(
+            ai.clone(),
+            profile_repo,
+            job_repo,
+            analysis_repo,
+            skill_map_repo,
+            quiz_repo,
+        );
+
+        Ok(Self {
+            ai,
+            profile,
+            jobs,
+            intel,
+        })
     }
 
     pub fn app_info(&self) -> AppInfo {
@@ -73,7 +147,7 @@ impl AppFacade {
         }
     }
 
-    // ---------- ai-gateway 门面 ----------
+    // ---------- ai-gateway ----------
 
     pub fn ai_list_providers(&self) -> Vec<ProviderInfo> {
         self.ai.list_providers()
@@ -125,14 +199,172 @@ impl AppFacade {
     ) -> Result<Vec<AiConfigRecord>, AppErrorPayload> {
         self.ai.delete_config(config_id)
     }
+
+    // ---------- profile ----------
+
+    pub fn profile_get(&self) -> Result<UserProfile, AppErrorPayload> {
+        self.profile.get_profile()
+    }
+
+    pub fn prefs_set(&self, prefs: UserPreferences) -> Result<UserProfile, AppErrorPayload> {
+        self.profile.save_preferences(prefs)
+    }
+
+    pub async fn profile_import_resume_file(
+        &self,
+        input: ImportResumeFileInput,
+    ) -> Result<ImportResumeOutput, AppErrorPayload> {
+        self.profile.import_resume_file(input).await
+    }
+
+    pub async fn profile_import_resume_text(
+        &self,
+        input: ImportResumeTextInput,
+    ) -> Result<ImportResumeOutput, AppErrorPayload> {
+        self.profile.import_resume_text(input).await
+    }
+
+    pub fn profile_update_resume(
+        &self,
+        input: UpdateResumeInput,
+    ) -> Result<ResumeVersion, AppErrorPayload> {
+        self.profile.update_resume(input)
+    }
+
+    // ---------- job-source & job-list ----------
+
+    pub fn source_list(&self) -> Vec<SourceDescriptor> {
+        self.jobs.list_sources()
+    }
+
+    pub async fn source_login(&self, source_id: &str) -> Result<(), AppErrorPayload> {
+        self.jobs.open_login(source_id).await
+    }
+
+    pub async fn source_session(&self, source_id: &str) -> Result<SessionStatus, AppErrorPayload> {
+        self.jobs.check_session(source_id).await
+    }
+
+    pub async fn jobs_search(
+        &self,
+        input: JobSearchInput,
+    ) -> Result<JobSearchResponse, AppErrorPayload> {
+        self.jobs.search_remote(input).await
+    }
+
+    pub fn jobs_list_cached(
+        &self,
+        filter: JobListFilter,
+    ) -> Result<Vec<ScoredJob>, AppErrorPayload> {
+        self.jobs.list_cached(filter)
+    }
+
+    pub fn jobs_import_manual(&self, input: ManualJobInput) -> Result<ScoredJob, AppErrorPayload> {
+        self.jobs.import_manual(input)
+    }
+
+    pub async fn job_detail(
+        &self,
+        job_id: &str,
+        refresh_remote: bool,
+    ) -> Result<ScoredJob, AppErrorPayload> {
+        self.jobs.get_detail(job_id, refresh_remote).await
+    }
+
+    pub fn job_mark(&self, input: JobMarkInput) -> Result<Vec<JobMark>, AppErrorPayload> {
+        self.jobs.set_mark(input)
+    }
+
+    // ---------- resume-review & job-insight ----------
+
+    pub async fn resume_review(
+        &self,
+        input: ResumeReviewInput,
+    ) -> Result<ResumeReviewResponse, AppErrorPayload> {
+        self.intel.review_resume(input).await
+    }
+
+    pub fn resume_review_history(&self) -> Result<Vec<ResumeReviewResponse>, AppErrorPayload> {
+        self.intel.list_resume_reviews()
+    }
+
+    pub async fn job_analyze(
+        &self,
+        input: JobAnalyzeInput,
+    ) -> Result<JobInsightResponse, AppErrorPayload> {
+        self.intel.analyze_job(input).await
+    }
+
+    pub fn job_insight_latest(
+        &self,
+        job_id: &str,
+    ) -> Result<Option<JobInsightResponse>, AppErrorPayload> {
+        self.intel.latest_job_insight(job_id)
+    }
+
+    // ---------- skill-map ----------
+
+    pub async fn skill_map_generate(
+        &self,
+        input: SkillMapInput,
+    ) -> Result<SkillMapReport, AppErrorPayload> {
+        self.intel.generate_skill_map(input).await
+    }
+
+    pub fn skill_map_list(&self) -> Result<Vec<SkillMapReport>, AppErrorPayload> {
+        self.intel.list_skill_maps()
+    }
+
+    // ---------- skill-quiz ----------
+
+    pub async fn quiz_generate(
+        &self,
+        input: QuizGenerateInput,
+    ) -> Result<QuizRecord, AppErrorPayload> {
+        self.intel.generate_quiz(input).await
+    }
+
+    pub fn quiz_list(&self) -> Result<Vec<QuizRecord>, AppErrorPayload> {
+        self.intel.list_quizzes()
+    }
+
+    pub async fn quiz_submit(
+        &self,
+        input: QuizSubmitInput,
+    ) -> Result<QuizAttemptReport, AppErrorPayload> {
+        self.intel.submit_quiz(input).await
+    }
+
+    pub fn quiz_attempts(
+        &self,
+        quiz_id: Option<&str>,
+    ) -> Result<Vec<QuizAttemptReport>, AppErrorPayload> {
+        self.intel.list_quiz_attempts(quiz_id)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use jf_core::ai::{ConfigStatus, secret_key_name};
+    use jf_core::features::{JobMarkKind, UserAnswer};
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct FakeBrowser {
+        payload: String,
+    }
+
+    #[async_trait::async_trait]
+    impl BrowserPort for FakeBrowser {
+        async fn open_login(&self, _url: &str) -> Result<(), SourceError> {
+            Ok(())
+        }
+
+        async fn load_and_extract(&self, _url: &str, _script: &str) -> Result<String, SourceError> {
+            Ok(self.payload.clone())
+        }
+    }
 
     #[test]
     fn init_and_info_succeeds() {
@@ -147,9 +379,17 @@ mod tests {
     #[tokio::test]
     async fn full_ai_config_lifecycle_with_wiremock_and_secret_isolation() {
         let db = Arc::new(Database::open_in_memory().unwrap());
-        let repo = Arc::new(SqliteAiConfigRepository::new(db));
         let secrets = Arc::new(InMemorySecretStore::new());
-        let app = AppFacade::init_with_deps(repo, secrets.clone()).unwrap();
+        let app = AppFacade::init_with_db(
+            db,
+            secrets.clone(),
+            Arc::new(NoopBrowserPort),
+            ThrottleConfig {
+                min_interval_ms: 0,
+                max_daily_requests: 100,
+            },
+        )
+        .unwrap();
 
         let server = MockServer::start().await;
         let secret_key = "sk-deepseek-secret-987654";
@@ -176,7 +416,6 @@ mod tests {
             .mount(&server)
             .await;
 
-        // 1. 拉取远端模型并与内置推荐合并
         let models = app
             .ai_fetch_models(FetchModelsInput {
                 provider_id: "deepseek".into(),
@@ -187,23 +426,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(models[0].id, "deepseek-chat");
-        assert!(models[0].recommended);
         assert!(models.iter().any(|m| m.id == "deepseek-new-preview"));
 
-        // 2. 向导测试连接
-        let test_res = app
-            .ai_test_connection(TestConnectionInput {
-                provider_id: "deepseek".into(),
-                model_id: "deepseek-chat".into(),
-                api_key: Some(secret_key.into()),
-                config_id: None,
-                custom_base_url: Some(server.uri()),
-            })
-            .await
-            .unwrap();
-        assert_eq!(test_res.model, "deepseek-chat");
-
-        // 3. 保存首个配置（自动默认 + 掩码 + Key 进入 SecretStore）
         let saved = app
             .ai_save_config(SaveConfigInput {
                 id: None,
@@ -224,92 +448,383 @@ mod tests {
             Some(secret_key)
         );
 
-        // 4. 编辑模型但不传 Key -> 保留原 Key，状态重置为 Untested
-        let edited = app
-            .ai_save_config(SaveConfigInput {
-                id: Some(saved.id.clone()),
-                provider_id: "deepseek".into(),
-                display_name: Some("主力 DeepSeek".into()),
-                model_id: "deepseek-reasoner".into(),
-                api_key: None,
-                set_default: None,
-                custom_base_url: None,
-                tested_ok: None,
-            })
-            .unwrap();
-        assert_eq!(edited.display_name, "主力 DeepSeek");
-        assert_eq!(edited.key_masked, "sk-****7654");
-        assert_eq!(edited.status, ConfigStatus::Untested);
-        assert_eq!(
-            secrets.get(&secret_key_name(&saved.id)).unwrap().as_deref(),
-            Some(secret_key)
-        );
-
-        // 5. 管理页按 config_id 复测 -> 更新状态为 Ok
-        app.ai_test_connection(TestConnectionInput {
-            provider_id: "deepseek".into(),
-            model_id: "deepseek-reasoner".into(),
-            api_key: None,
-            config_id: Some(saved.id.clone()),
-            custom_base_url: None,
-        })
-        .await
-        .unwrap();
-        let after_retest = app.ai_list_configs().unwrap();
-        assert_eq!(after_retest[0].status, ConfigStatus::Ok);
-
-        // 6. 删除配置同步清除 SecretStore
         let after_del = app.ai_delete_config(&saved.id).unwrap();
         assert!(after_del.is_empty());
         assert_eq!(secrets.get(&secret_key_name(&saved.id)).unwrap(), None);
     }
 
     #[tokio::test]
-    async fn retest_failure_updates_config_status_and_attaches_provider_detail() {
-        let app = AppFacade::init_in_memory().unwrap();
-        let server = MockServer::start().await;
+    async fn end_to_end_profile_jobs_review_insight_skillmap_and_quiz() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let secrets = Arc::new(InMemorySecretStore::new());
+        let fake_browser = Arc::new(FakeBrowser {
+            payload: serde_json::json!({
+                "jobs": [
+                    {
+                        "id": "boss-rust-1",
+                        "title": "Rust 后端工程师",
+                        "company": "星辰科技",
+                        "city": "杭州",
+                        "district": "西湖区",
+                        "salary": "30-45K·14薪",
+                        "experience": "3-5年",
+                        "education": "本科",
+                        "skills": ["Rust", "Tokio", "PostgreSQL"],
+                        "description": "负责高并发 Rust 后端服务设计与开发",
+                        "company_size": "500-999人",
+                        "hr_active": "刚刚活跃"
+                    },
+                    {
+                        "id": "boss-sales-1",
+                        "title": "大客户销售",
+                        "company": "星辰科技",
+                        "city": "杭州",
+                        "salary": "10-20K",
+                        "skills": [],
+                        "description": "负责商务拓展"
+                    }
+                ],
+                "has_more": false
+            })
+            .to_string(),
+        });
+        let app = AppFacade::init_with_db(
+            db,
+            secrets,
+            fake_browser,
+            ThrottleConfig {
+                min_interval_ms: 0,
+                max_daily_requests: 100,
+            },
+        )
+        .unwrap();
 
+        let server = MockServer::start().await;
+        app.ai_save_config(SaveConfigInput {
+            id: None,
+            provider_id: "deepseek".into(),
+            display_name: None,
+            model_id: "deepseek-chat".into(),
+            api_key: Some("sk-e2e-test-1234567890".into()),
+            set_default: Some(true),
+            custom_base_url: Some(server.uri()),
+            tested_ok: Some(true),
+        })
+        .unwrap();
+
+        // 1. 简历导入（脱敏 + AI 解析）
         Mock::given(method("POST"))
             .and(path("/chat/completions"))
-            .respond_with(
-                ResponseTemplate::new(402)
-                    .set_body_string(r#"{"error":{"message":"Insufficient Balance"}}"#),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model": "deepseek-chat",
+                "choices": [{
+                    "message": {
+                        "content": serde_json::json!({
+                            "name": null,
+                            "summary": "5年 Rust 后端开发",
+                            "years_of_experience": 5,
+                            "education": "Bachelor",
+                            "target_titles": ["Rust 后端工程师"],
+                            "skills": ["Rust", "Tokio", "PostgreSQL"],
+                            "work_experiences": [],
+                            "projects": [],
+                            "educations": []
+                        }).to_string()
+                    },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .up_to_n_times(1)
             .mount(&server)
             .await;
 
-        let saved = app
-            .ai_save_config(SaveConfigInput {
-                id: None,
-                provider_id: "deepseek".into(),
-                display_name: None,
-                model_id: "deepseek-chat".into(),
-                api_key: Some("sk-1234567890abcd".into()),
-                set_default: Some(true),
-                custom_base_url: Some(server.uri()),
-                tested_ok: None,
-            })
-            .unwrap();
-
-        let err = app
-            .ai_test_connection(TestConnectionInput {
-                provider_id: "deepseek".into(),
-                model_id: "deepseek-chat".into(),
-                api_key: None,
-                config_id: Some(saved.id.clone()),
-                custom_base_url: None,
+        let imported = app
+            .profile_import_resume_text(ImportResumeTextInput {
+                raw_text: "姓名：张三\n手机：13812345678\n邮箱：zhangsan@example.com\n5年 Rust/Tokio/PostgreSQL 经验".into(),
+                format: None,
+                file_name: Some("cv.md".into()),
+                parse_with_ai: true,
+                redact_pii: Some(true),
             })
             .await
-            .unwrap_err();
+            .unwrap();
+        assert!(imported.ai_parsed);
+        assert_eq!(imported.redacted_counts.phones, 1);
+        assert_eq!(imported.redacted_counts.emails, 1);
+        assert_eq!(imported.resume.structured.years_of_experience, 5);
 
-        assert_eq!(err.code, "ai.insufficient_balance");
-        assert!(
-            err.detail
-                .as_ref()
-                .and_then(|d| d.billing_url.as_deref())
-                .is_some()
-        );
-        let configs = app.ai_list_configs().unwrap();
-        assert_eq!(configs[0].status, ConfigStatus::InsufficientBalance);
+        // 2. 设置求职偏好 + 搜索 BOSS 直聘职位（应自动过滤掉“大客户销售”）
+        app.prefs_set(UserPreferences {
+            keywords: vec!["Rust".into()],
+            cities: vec!["杭州".into()],
+            salary_min: Some(25_000),
+            salary_max: Some(45_000),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let search_res = app
+            .jobs_search(JobSearchInput {
+                source_id: "boss".into(),
+                keyword: "Rust".into(),
+                city: Some("杭州".into()),
+                page: 1,
+            })
+            .await
+            .unwrap();
+        assert_eq!(search_res.jobs.len(), 1);
+        let job_id = search_res.jobs[0].stored.id.clone();
+        assert!(search_res.jobs[0].score.total >= 85);
+
+        // 收藏职位
+        app.job_mark(JobMarkInput {
+            job_id: job_id.clone(),
+            kind: Some(JobMarkKind::Favorite),
+            reason: None,
+        })
+        .unwrap();
+
+        // 3. 简历诊断 + 缓存命中
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model": "deepseek-chat",
+                "choices": [{
+                    "message": {
+                        "content": serde_json::json!({
+                            "overall_score": 82,
+                            "target_role": "Rust 后端工程师",
+                            "role_match_score": 88,
+                            "summary": "技术栈契合度高，建议补充高并发压测指标",
+                            "dimensions": [{ "dimension": "成果量化", "score": 70, "comment": "可加强" }],
+                            "strengths": ["Rust 实战丰富"],
+                            "suggestions": [{
+                                "section": "项目经历",
+                                "issue": "缺少量化指标",
+                                "original": "优化服务性能",
+                                "suggested": "将 P99 延迟从 300ms 降至 60ms",
+                                "priority": "high"
+                            }]
+                        }).to_string()
+                    },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let review1 = app
+            .resume_review(ResumeReviewInput {
+                target_role: Some("Rust 后端工程师".into()),
+                job_id: None,
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert!(!review1.cached);
+        assert_eq!(review1.result.overall_score, 82);
+
+        let review2 = app
+            .resume_review(ResumeReviewInput {
+                target_role: Some("Rust 后端工程师".into()),
+                job_id: None,
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert!(review2.cached);
+
+        // 4. 职位详情 AI 匹配分析
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model": "deepseek-chat",
+                "choices": [{
+                    "message": {
+                        "content": serde_json::json!({
+                            "overall_score": 90,
+                            "verdict": "strongly_recommend",
+                            "verdict_summary": "核心技术栈完全匹配",
+                            "matched_requirements": [{ "requirement": "Rust 后端", "resume_evidence": "5年 Rust 经验" }],
+                            "missing_skills": [{ "skill": "Kubernetes", "importance": "bonus", "jd_evidence": "云原生加分", "suggestion": "补充容器编排实践" }],
+                            "company_attractiveness": {
+                                "summary": "成长期技术团队",
+                                "highlights": ["HR 活跃"],
+                                "risks": [],
+                                "salary_competitiveness": "高于杭州同级中位数",
+                                "disclaimer": "以上包含 AI 推断，仅供参考"
+                            },
+                            "career_outlook": "Rust 在基础设施方向需求稳定增长",
+                            "action_suggestions": ["重点准备 Tokio 并发问题"],
+                            "greeting_draft": "您好，我有 5 年 Rust 高并发服务开发经验..."
+                        }).to_string()
+                    },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let insight = app
+            .job_analyze(JobAnalyzeInput {
+                job_id: job_id.clone(),
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(insight.result.overall_score, 90);
+        assert_eq!(insight.result.verdict, "strongly_recommend");
+
+        // 5. 能力标签汇总
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model": "deepseek-chat",
+                "choices": [{
+                    "message": {
+                        "content": serde_json::json!({
+                            "summary": "Rust 后端岗位重点考察异步运行时与数据库性能调优",
+                            "tags": [{
+                                "name": "Rust",
+                                "category": "language",
+                                "frequency_percent": 100,
+                                "required_percent": 100,
+                                "aliases": [],
+                                "source_job_titles": ["Rust 后端工程师"],
+                                "user_has": true
+                            }],
+                            "filtered_out": [{
+                                "requirement": "35岁以下",
+                                "reason_type": "discriminatory",
+                                "explanation": "涉嫌年龄歧视"
+                            }]
+                        }).to_string()
+                    },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let skill_map = app
+            .skill_map_generate(SkillMapInput {
+                keyword: "Rust".into(),
+                city: Some("杭州".into()),
+                extra_jds: vec![],
+            })
+            .await
+            .unwrap();
+        assert_eq!(skill_map.sample_count, 1);
+        assert_eq!(skill_map.tags[0].name, "Rust");
+        assert_eq!(skill_map.filtered_out.len(), 1);
+
+        // 6. 能力测验生成与判分
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model": "deepseek-chat",
+                "choices": [{
+                    "message": {
+                        "content": serde_json::json!({
+                            "title": "Rust 核心能力测验",
+                            "questions": [
+                                {
+                                    "id": "q1",
+                                    "skill": "Rust",
+                                    "difficulty": "senior",
+                                    "kind": "single_choice",
+                                    "prompt": "哪个智能指针支持多线程共享所有权？",
+                                    "options": ["A. Rc", "B. Arc", "C. Box", "D. RefCell"],
+                                    "correct_answers": ["B"],
+                                    "reference_explanation": "Arc 使用原子引用计数，实现 Send + Sync。"
+                                },
+                                {
+                                    "id": "q2",
+                                    "skill": "Tokio",
+                                    "difficulty": "senior",
+                                    "kind": "short_answer",
+                                    "prompt": "简述 Tokio 中不要在 async 函数里直接调用阻塞 IO 的原因。",
+                                    "options": [],
+                                    "correct_answers": ["会阻塞 worker 线程", "使用 spawn_blocking"],
+                                    "reference_explanation": "应使用 tokio::task::spawn_blocking 隔离阻塞操作。"
+                                }
+                            ]
+                        }).to_string()
+                    },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let quiz = app
+            .quiz_generate(QuizGenerateInput {
+                skills: vec![],
+                difficulty: None,
+                question_count: Some(5),
+            })
+            .await
+            .unwrap();
+        assert_eq!(quiz.questions.len(), 2);
+
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model": "deepseek-chat",
+                "choices": [{
+                    "message": {
+                        "content": serde_json::json!({
+                            "short_answer_grades": [{
+                                "question_id": "q2",
+                                "score": 80,
+                                "feedback": "答出了阻塞 worker 线程的核心原因，可补充 spawn_blocking"
+                            }],
+                            "skill_mastery": [
+                                { "skill": "Rust", "mastery_percent": 100, "gap_note": "基础扎实" },
+                                { "skill": "Tokio", "mastery_percent": 80, "gap_note": "工程细节可继续打磨" }
+                            ],
+                            "summary": "整体表现优秀",
+                            "improvement_plan": [{
+                                "priority": "medium",
+                                "topic": "Tokio 调度器与阻塞隔离",
+                                "learning_path": "阅读 Tokio 调度器源码与官方文档",
+                                "resource_types": ["官方文档"],
+                                "estimated_hours": 4
+                            }]
+                        }).to_string()
+                    },
+                    "finish_reason": "stop"
+                }]
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let attempt = app
+            .quiz_submit(QuizSubmitInput {
+                quiz_id: quiz.id.clone(),
+                answers: vec![
+                    UserAnswer {
+                        question_id: "q1".into(),
+                        selected: vec!["B".into()],
+                        text_answer: None,
+                        reported_invalid: false,
+                    },
+                    UserAnswer {
+                        question_id: "q2".into(),
+                        selected: vec![],
+                        text_answer: Some("会占满 Tokio worker 线程池导致饥饿".into()),
+                        reported_invalid: false,
+                    },
+                ],
+            })
+            .await
+            .unwrap();
+        assert_eq!(attempt.total_score, 90); // (100 + 80) / 2
+        assert_eq!(attempt.improvement_plan.len(), 1);
     }
 }

@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 jf-core.workspace = true
 rusqlite.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

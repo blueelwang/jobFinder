@@ -7,7 +7,9 @@
 pub mod ai;
 pub mod domain;
 pub mod error;
+pub mod features;
 pub mod matching;
 pub mod ports;
+pub mod profile;
 
 pub use error::{CoreError, CoreResult};

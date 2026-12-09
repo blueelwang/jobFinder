@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jf_ai::{
-    AiErrorKind, ModelOption, ProviderInfo, Registry, TEST_CONNECTION_TIMEOUT, TestResult,
-    build_provider,
+    AiErrorKind, AiProvider, DEFAULT_TIMEOUT, ModelOption, ProviderInfo, Registry,
+    TEST_CONNECTION_TIMEOUT, TestResult, build_provider,
 };
 use jf_core::ai::{
     AiConfigRecord, AiConfigRepository, ConfigStatus, mask_api_key, secret_key_name,
@@ -284,6 +284,30 @@ impl AiService {
         // 同步清除安全存储中的 Key
         let _ = self.secrets.delete(&secret_key_name(config_id));
         Ok(remaining)
+    }
+
+    /// 解析当前默认（或首条可用）AI 配置，返回协议适配器、模型 ID 与服务商信息。
+    pub fn resolve_default_provider(
+        &self,
+    ) -> Result<(Arc<dyn AiProvider>, String, ProviderInfo), AppErrorPayload> {
+        let configs = self.repo.list()?;
+        let cfg = configs
+            .iter()
+            .find(|c| c.is_default)
+            .or_else(|| configs.first())
+            .ok_or_else(|| {
+                AppErrorPayload::new(
+                    "ai.not_configured",
+                    "请先在「模型配置」中配置一个可用的 AI 模型",
+                )
+            })?;
+
+        let provider_info = self.get_provider(&cfg.provider_id)?;
+        let (api_key, base_url) = self.resolve_credentials(None, Some(&cfg.id), None)?;
+        let adapter = build_provider(provider_info, api_key, base_url.as_deref(), DEFAULT_TIMEOUT)
+            .map_err(|e| AppErrorPayload::from_ai(&e, Some(provider_info)))?;
+
+        Ok((adapter, cfg.model_id.clone(), provider_info.clone()))
     }
 
     fn get_provider(&self, provider_id: &str) -> Result<&ProviderInfo, AppErrorPayload> {
