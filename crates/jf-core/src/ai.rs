@@ -53,6 +53,8 @@ pub struct AiConfigRecord {
     pub status: ConfigStatus,
     pub last_tested_at: Option<i64>,
     pub custom_base_url: Option<String>,
+    #[serde(default)]
+    pub custom_protocol: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

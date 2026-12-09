@@ -135,6 +135,16 @@ export function ModelSettings({
                     <span>
                       密钥：<code>{cfg.key_masked}</code>
                     </span>
+                    {cfg.custom_base_url && (
+                      <span>
+                        中转地址：<code>{cfg.custom_base_url}</code>
+                      </span>
+                    )}
+                    {cfg.custom_protocol && (
+                      <span>
+                        协议：<code>{cfg.custom_protocol}</code>
+                      </span>
+                    )}
                   </div>
                 </div>
 

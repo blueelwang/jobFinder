@@ -422,11 +422,15 @@ mod tests {
                 api_key: Some(secret_key.into()),
                 config_id: None,
                 custom_base_url: Some(server.uri()),
+                custom_protocol: None,
             })
             .await
             .unwrap();
+        // 仅返回远端真实返回的 2 个模型（不混入未在远端返回的内置型号）
+        assert_eq!(models.len(), 2);
         assert_eq!(models[0].id, "deepseek-chat");
-        assert!(models.iter().any(|m| m.id == "deepseek-new-preview"));
+        assert!(models[0].recommended);
+        assert_eq!(models[1].id, "deepseek-new-preview");
 
         let saved = app
             .ai_save_config(SaveConfigInput {
@@ -437,6 +441,7 @@ mod tests {
                 api_key: Some(secret_key.into()),
                 set_default: None,
                 custom_base_url: Some(server.uri()),
+                custom_protocol: None,
                 tested_ok: Some(true),
             })
             .unwrap();
@@ -508,6 +513,7 @@ mod tests {
             api_key: Some("sk-e2e-test-1234567890".into()),
             set_default: Some(true),
             custom_base_url: Some(server.uri()),
+            custom_protocol: None,
             tested_ok: Some(true),
         })
         .unwrap();
@@ -826,5 +832,67 @@ mod tests {
             .unwrap();
         assert_eq!(attempt.total_score, 90); // (100 + 80) / 2
         assert_eq!(attempt.improvement_plan.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn custom_relay_requires_base_url_and_supports_protocol_override() {
+        let app = AppFacade::init_in_memory().unwrap();
+
+        // 未填 Base URL 应拒绝
+        let missing_url = app.ai_save_config(SaveConfigInput {
+            id: None,
+            provider_id: "custom_relay".into(),
+            display_name: None,
+            model_id: "claude-sonnet-4".into(),
+            api_key: Some("sk-relay-1234567890".into()),
+            set_default: Some(true),
+            custom_base_url: None,
+            custom_protocol: Some(jf_ai::Protocol::Anthropic),
+            tested_ok: None,
+        });
+        assert!(missing_url.is_err());
+
+        // 通过 Anthropic 协议连接中转站
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(header("x-api-key", "sk-relay-1234567890"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    { "id": "claude-opus-4-6", "display_name": "Claude Opus 4.6" },
+                    { "id": "claude-sonnet-4-6", "display_name": "Claude Sonnet 4.6" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let models = app
+            .ai_fetch_models(FetchModelsInput {
+                provider_id: "custom_relay".into(),
+                api_key: Some("sk-relay-1234567890".into()),
+                config_id: None,
+                custom_base_url: Some(server.uri()),
+                custom_protocol: Some(jf_ai::Protocol::Anthropic),
+            })
+            .await
+            .unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "claude-opus-4-6");
+
+        let saved = app
+            .ai_save_config(SaveConfigInput {
+                id: None,
+                provider_id: "custom_relay".into(),
+                display_name: None,
+                model_id: "claude-sonnet-4-6".into(),
+                api_key: Some("sk-relay-1234567890".into()),
+                set_default: Some(true),
+                custom_base_url: Some(server.uri()),
+                custom_protocol: Some(jf_ai::Protocol::Anthropic),
+                tested_ok: Some(true),
+            })
+            .unwrap();
+        assert_eq!(saved.custom_protocol.as_deref(), Some("anthropic"));
+        assert!(saved.display_name.contains("中转站"));
     }
 }

@@ -17,6 +17,7 @@ pub use gemini::GeminiProvider;
 pub use openai_compat::OpenAiCompatProvider;
 pub use provider::{
     AiProvider, ChatStream, DEFAULT_TIMEOUT, TEST_CONNECTION_TIMEOUT, build_provider,
+    build_provider_with_protocol,
 };
 pub use registry::{Group, Priority, Protocol, ProviderInfo, Registry};
 pub use structured::{chat_json, extract_json_block};

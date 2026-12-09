@@ -14,6 +14,7 @@ const deepseek: ProviderInfo = {
   key_prefix: "sk-",
   badges: ["新手推荐"],
   needs_overseas_network: false,
+  requires_base_url: false,
   order: 1,
   priority: "p0",
   tutorial_steps: ["step 1"],

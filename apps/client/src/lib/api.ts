@@ -12,18 +12,21 @@ export interface ModelOption {
   recommended: boolean;
 }
 
+export type AiProtocol = "openai_compat" | "anthropic" | "gemini";
+
 export interface ProviderInfo {
   id: string;
   name: string;
   description: string;
-  group: "domestic" | "foreign";
-  protocol: "openai_compat" | "anthropic" | "gemini";
+  group: "domestic" | "foreign" | "custom";
+  protocol: AiProtocol;
   base_url: string;
   console_url: string;
   billing_url: string;
   key_prefix: string | null;
   badges: string[];
   needs_overseas_network: boolean;
+  requires_base_url: boolean;
   order: number;
   priority: "p0" | "p1";
   tutorial_steps: string[];
@@ -42,6 +45,7 @@ export interface AiConfigRecord {
   status: ConfigStatus;
   last_tested_at: number | null;
   custom_base_url: string | null;
+  custom_protocol: AiProtocol | null;
   created_at: number;
   updated_at: number;
 }
@@ -86,6 +90,8 @@ export interface FetchModelsInput {
   provider_id: string;
   api_key?: string;
   config_id?: string;
+  custom_base_url?: string;
+  custom_protocol?: AiProtocol;
 }
 
 export interface TestConnectionInput {
@@ -93,6 +99,8 @@ export interface TestConnectionInput {
   model_id: string;
   api_key?: string;
   config_id?: string;
+  custom_base_url?: string;
+  custom_protocol?: AiProtocol;
 }
 
 export interface SaveConfigInput {
@@ -102,6 +110,8 @@ export interface SaveConfigInput {
   model_id: string;
   api_key?: string;
   set_default?: boolean;
+  custom_base_url?: string;
+  custom_protocol?: AiProtocol;
   tested_ok?: boolean;
 }
 

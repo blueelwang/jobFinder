@@ -1,12 +1,12 @@
 //! 模型配置与 AI 网关编排服务（SPEC-ai-gateway 第 3.4 节）。
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use jf_ai::{
-    AiErrorKind, AiProvider, DEFAULT_TIMEOUT, ModelOption, ProviderInfo, Registry,
-    TEST_CONNECTION_TIMEOUT, TestResult, build_provider,
+    AiErrorKind, AiProvider, DEFAULT_TIMEOUT, ModelOption, Protocol, ProviderInfo, Registry,
+    TEST_CONNECTION_TIMEOUT, TestResult, build_provider_with_protocol,
 };
 use jf_core::ai::{
     AiConfigRecord, AiConfigRepository, ConfigStatus, mask_api_key, secret_key_name,
@@ -27,9 +27,12 @@ pub struct FetchModelsInput {
     pub provider_id: String,
     pub api_key: Option<String>,
     pub config_id: Option<String>,
-    /// 测试或 P1 高级设置覆盖 Base URL。
+    /// 第三方中转站或高级设置覆盖的 Base URL。
     #[serde(default)]
     pub custom_base_url: Option<String>,
+    /// 第三方中转站自定义协议（`openai_compat` | `anthropic` | `gemini`）。
+    #[serde(default)]
+    pub custom_protocol: Option<Protocol>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +43,8 @@ pub struct TestConnectionInput {
     pub config_id: Option<String>,
     #[serde(default)]
     pub custom_base_url: Option<String>,
+    #[serde(default)]
+    pub custom_protocol: Option<Protocol>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +57,8 @@ pub struct SaveConfigInput {
     pub set_default: Option<bool>,
     #[serde(default)]
     pub custom_base_url: Option<String>,
+    #[serde(default)]
+    pub custom_protocol: Option<Protocol>,
     /// 向导测通后保存可直接写入最新测试状态。
     #[serde(default)]
     pub tested_ok: Option<bool>,
@@ -95,21 +102,26 @@ impl AiService {
         })
     }
 
+    /// 实时从官网或第三方中转站拉取最新模型列表。
+    /// 仅返回远端真实存在的模型，不会混入过期的内置写死型号。
     pub async fn fetch_models(
         &self,
         input: FetchModelsInput,
     ) -> Result<Vec<ModelOption>, AppErrorPayload> {
         let provider_info = self.get_provider(&input.provider_id)?;
-        let (api_key, base_url_override) = self.resolve_credentials(
+        let (api_key, base_url_override, protocol_override) = self.resolve_credentials(
+            provider_info,
             input.api_key.as_deref(),
             input.config_id.as_deref(),
             input.custom_base_url.as_deref(),
+            input.custom_protocol,
         )?;
 
-        let adapter = build_provider(
+        let adapter = build_provider_with_protocol(
             provider_info,
             api_key,
             base_url_override.as_deref(),
+            protocol_override,
             TEST_CONNECTION_TIMEOUT,
         )
         .map_err(|e| AppErrorPayload::from_ai(&e, Some(provider_info)))?;
@@ -119,7 +131,7 @@ impl AiService {
             .await
             .map_err(|e| AppErrorPayload::from_ai(&e, Some(provider_info)))?;
 
-        Ok(merge_models(&provider_info.models, remote))
+        Ok(enrich_live_models(&provider_info.models, remote))
     }
 
     pub async fn test_connection(
@@ -135,16 +147,19 @@ impl AiService {
         }
 
         let provider_info = self.get_provider(&input.provider_id)?;
-        let (api_key, base_url_override) = self.resolve_credentials(
+        let (api_key, base_url_override, protocol_override) = self.resolve_credentials(
+            provider_info,
             input.api_key.as_deref(),
             input.config_id.as_deref(),
             input.custom_base_url.as_deref(),
+            input.custom_protocol,
         )?;
 
-        let adapter = build_provider(
+        let adapter = build_provider_with_protocol(
             provider_info,
             api_key,
             base_url_override.as_deref(),
+            protocol_override,
             TEST_CONNECTION_TIMEOUT,
         )
         .map_err(|e| AppErrorPayload::from_ai(&e, Some(provider_info)))?;
@@ -189,6 +204,24 @@ impl AiService {
             None => None,
         };
 
+        let custom_base_url = normalize_base_url(
+            input
+                .custom_base_url
+                .as_deref()
+                .or_else(|| existing.as_ref().and_then(|r| r.custom_base_url.as_deref())),
+        )?;
+        if provider_info.requires_base_url && custom_base_url.is_none() {
+            return Err(AppErrorPayload::new(
+                "core.invalid_input",
+                "第三方中转站必须填写接口地址（Base URL，以 http:// 或 https:// 开头）",
+            ));
+        }
+
+        let custom_protocol = input
+            .custom_protocol
+            .map(|p| p.as_str().to_string())
+            .or_else(|| existing.as_ref().and_then(|r| r.custom_protocol.clone()));
+
         let is_new = existing.is_none();
         let config_id = existing
             .as_ref()
@@ -231,12 +264,23 @@ impl AiService {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned)
             .or_else(|| existing.as_ref().map(|r| r.display_name.clone()))
-            .unwrap_or_else(|| provider_info.name.clone());
+            .unwrap_or_else(|| {
+                if provider_info.requires_base_url
+                    && let Some(host) = custom_base_url.as_deref().and_then(extract_host)
+                {
+                    return format!("中转站（{host}）");
+                }
+                provider_info.name.clone()
+            });
 
         let (status, last_tested_at) = if input.tested_ok == Some(true) {
             (ConfigStatus::Ok, Some(now))
         } else if let Some(prev) = &existing {
-            if new_key_clean.is_some() || prev.model_id != model_id {
+            if new_key_clean.is_some()
+                || prev.model_id != model_id
+                || prev.custom_base_url != custom_base_url
+                || prev.custom_protocol != custom_protocol
+            {
                 (ConfigStatus::Untested, None)
             } else {
                 (prev.status, prev.last_tested_at)
@@ -254,15 +298,13 @@ impl AiService {
             is_default,
             status,
             last_tested_at,
-            custom_base_url: input
-                .custom_base_url
-                .or_else(|| existing.as_ref().and_then(|r| r.custom_base_url.clone())),
+            custom_base_url,
+            custom_protocol,
             created_at: existing.as_ref().map(|r| r.created_at).unwrap_or(now),
             updated_at: now,
         };
 
         if let Err(err) = self.repo.upsert(&record) {
-            // 新建写库失败时回滚安全存储
             if is_new {
                 let _ = self.secrets.delete(&secret_key_name(&config_id));
             }
@@ -281,7 +323,6 @@ impl AiService {
 
     pub fn delete_config(&self, config_id: &str) -> Result<Vec<AiConfigRecord>, AppErrorPayload> {
         let remaining = self.repo.delete(config_id)?;
-        // 同步清除安全存储中的 Key
         let _ = self.secrets.delete(&secret_key_name(config_id));
         Ok(remaining)
     }
@@ -303,9 +344,16 @@ impl AiService {
             })?;
 
         let provider_info = self.get_provider(&cfg.provider_id)?;
-        let (api_key, base_url) = self.resolve_credentials(None, Some(&cfg.id), None)?;
-        let adapter = build_provider(provider_info, api_key, base_url.as_deref(), DEFAULT_TIMEOUT)
-            .map_err(|e| AppErrorPayload::from_ai(&e, Some(provider_info)))?;
+        let (api_key, base_url, protocol_override) =
+            self.resolve_credentials(provider_info, None, Some(&cfg.id), None, None)?;
+        let adapter = build_provider_with_protocol(
+            provider_info,
+            api_key,
+            base_url.as_deref(),
+            protocol_override,
+            DEFAULT_TIMEOUT,
+        )
+        .map_err(|e| AppErrorPayload::from_ai(&e, Some(provider_info)))?;
 
         Ok((adapter, cfg.model_id.clone(), provider_info.clone()))
     }
@@ -318,57 +366,103 @@ impl AiService {
 
     fn resolve_credentials(
         &self,
+        provider_info: &ProviderInfo,
         inline_key: Option<&str>,
         config_id: Option<&str>,
         explicit_base_url: Option<&str>,
-    ) -> Result<(String, Option<String>), AppErrorPayload> {
-        if let Some(raw) = inline_key.map(str::trim).filter(|s| !s.is_empty()) {
-            return Ok((raw.to_string(), explicit_base_url.map(ToOwned::to_owned)));
-        }
+        explicit_protocol: Option<Protocol>,
+    ) -> Result<(String, Option<String>, Option<Protocol>), AppErrorPayload> {
+        let existing_record = match config_id {
+            Some(cid) => Some(self.repo.get(cid)?.ok_or_else(|| {
+                AppErrorPayload::new("core.not_found", format!("ai config {cid}"))
+            })?),
+            None => None,
+        };
 
-        let cid = config_id.ok_or_else(|| {
-            AppErrorPayload::new(
+        let api_key = if let Some(raw) = inline_key.map(str::trim).filter(|s| !s.is_empty()) {
+            raw.to_string()
+        } else if let Some(ref rec) = existing_record {
+            self.secrets
+                .get(&secret_key_name(&rec.id))?
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    AppErrorPayload::new("ai.auth", "stored api key not found in secret store")
+                })?
+        } else {
+            return Err(AppErrorPayload::new(
                 "core.invalid_input",
                 "either api_key or config_id must be provided",
-            )
-        })?;
+            ));
+        };
 
-        let record = self
-            .repo
-            .get(cid)?
-            .ok_or_else(|| AppErrorPayload::new("core.not_found", format!("ai config {cid}")))?;
+        let base_url = normalize_base_url(explicit_base_url.or_else(|| {
+            existing_record
+                .as_ref()
+                .and_then(|r| r.custom_base_url.as_deref())
+        }))?;
 
-        let secret = self
-            .secrets
-            .get(&secret_key_name(cid))?
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                AppErrorPayload::new("ai.auth", "stored api key not found in secret store")
-            })?;
+        if provider_info.requires_base_url && base_url.is_none() {
+            return Err(AppErrorPayload::new(
+                "core.invalid_input",
+                "第三方中转站必须填写接口地址（Base URL，以 http:// 或 https:// 开头）",
+            ));
+        }
 
-        let base_url = explicit_base_url
-            .map(ToOwned::to_owned)
-            .or(record.custom_base_url);
+        let protocol = explicit_protocol.or_else(|| {
+            existing_record
+                .as_ref()
+                .and_then(|r| r.custom_protocol.as_deref())
+                .and_then(Protocol::parse)
+        });
 
-        Ok((secret, base_url))
+        Ok((api_key, base_url, protocol))
     }
 }
 
-/// 合并内置推荐模型与远端实时模型：保留内置模型的友好文案与推荐排序，追加远端新增模型。
-fn merge_models(curated: &[ModelOption], remote: Vec<ModelOption>) -> Vec<ModelOption> {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut out = Vec::with_capacity(curated.len() + remote.len());
+fn normalize_base_url(raw: Option<&str>) -> Result<Option<String>, AppErrorPayload> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if !s.starts_with("https://") && !s.starts_with("http://") {
+        return Err(AppErrorPayload::new(
+            "core.invalid_input",
+            "接口地址（Base URL）必须以 https:// 或 http:// 开头",
+        ));
+    }
+    Ok(Some(s.trim_end_matches('/').to_string()))
+}
 
-    for m in curated {
-        if seen.insert(m.id.clone()) {
-            out.push(m.clone());
-        }
-    }
-    for m in remote {
-        if seen.insert(m.id.clone()) {
-            out.push(m);
-        }
-    }
+fn extract_host(url: &str) -> Option<&str> {
+    let without_scheme = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let host = without_scheme.split('/').next()?;
+    if host.is_empty() { None } else { Some(host) }
+}
+
+/// 仅保留远端真实返回的模型列表；若某个远端模型匹配内置元信息则补充友好名称与徽标。
+fn enrich_live_models(curated: &[ModelOption], remote: Vec<ModelOption>) -> Vec<ModelOption> {
+    let curated_map: HashMap<&str, &ModelOption> =
+        curated.iter().map(|m| (m.id.as_str(), m)).collect();
+
+    let mut out: Vec<ModelOption> = remote
+        .into_iter()
+        .map(|mut m| {
+            if let Some(meta) = curated_map.get(m.id.as_str()) {
+                m.name = meta.name.clone();
+                m.badges = meta.badges.clone();
+                m.estimated_cost_hint = meta.estimated_cost_hint.clone();
+                m.recommended = meta.recommended;
+            }
+            m
+        })
+        .collect();
+
+    out.sort_by(|a, b| {
+        b.recommended
+            .cmp(&a.recommended)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     out
 }
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   aiFetchModels,
   aiSaveConfig,
@@ -6,6 +6,7 @@ import {
   normalizeAppError,
   openExternalUrl,
   type AiConfigRecord,
+  type AiProtocol,
   type AppErrorPayload,
   type ModelOption,
   type ProviderInfo,
@@ -21,6 +22,24 @@ interface ModelWizardProps {
 }
 
 type Step = 1 | 2 | 3;
+
+const PROTOCOL_OPTIONS: { value: AiProtocol; label: string; hint: string }[] = [
+  {
+    value: "openai_compat",
+    label: "OpenAI 兼容协议（推荐，绝大多数中转站通用）",
+    hint: "适用于 One-API / New-API / OpenRouter / 多数第三方中转站 / Ollama",
+  },
+  {
+    value: "anthropic",
+    label: "Anthropic（Claude 原生协议）",
+    hint: "适用于 Claude 官方协议中转站（/v1/messages）",
+  },
+  {
+    value: "gemini",
+    label: "Google Gemini 原生协议",
+    hint: "适用于 Gemini 原生接口中转站",
+  },
+];
 
 export function ModelWizard({
   providers,
@@ -40,26 +59,21 @@ export function ModelWizard({
   const [showKey, setShowKey] = useState<boolean>(false);
   const [clipboardTip, setClipboardTip] = useState<string | null>(null);
 
+  const [customBaseUrl, setCustomBaseUrl] = useState<string>(editingConfig?.custom_base_url ?? "");
+  const [customProtocol, setCustomProtocol] = useState<AiProtocol>(
+    editingConfig?.custom_protocol ?? defaultProvider?.protocol ?? "openai_compat",
+  );
+
   const selectedProvider = useMemo(
     () => providers.find((p) => p.id === selectedProviderId) ?? defaultProvider,
     [providers, selectedProviderId, defaultProvider],
   );
 
-  const defaultModelId = useMemo(() => {
-    if (editingConfig && editingConfig.provider_id === selectedProvider?.id) {
-      return editingConfig.model_id;
-    }
-    return (
-      selectedProvider?.models.find((m) => m.recommended)?.id ??
-      selectedProvider?.models[0]?.id ??
-      ""
-    );
-  }, [editingConfig, selectedProvider]);
-
-  const [modelId, setModelId] = useState<string>(defaultModelId);
+  const [modelId, setModelId] = useState<string>(editingConfig?.model_id ?? "");
   const [customModelId, setCustomModelId] = useState<string>("");
+  const [modelSearch, setModelSearch] = useState<string>("");
   const [displayName, setDisplayName] = useState<string>(editingConfig?.display_name ?? "");
-  const [fetchedModels, setFetchedModels] = useState<ModelOption[] | null>(null);
+  const [liveModels, setLiveModels] = useState<ModelOption[] | null>(null);
   const [fetchingModels, setFetchingModels] = useState<boolean>(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
@@ -71,26 +85,96 @@ export function ModelWizard({
   const [testError, setTestError] = useState<AppErrorPayload | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
 
+  const effectiveBaseUrl = customBaseUrl.trim() || undefined;
+  const effectiveProtocol =
+    selectedProvider &&
+    (selectedProvider.requires_base_url || customProtocol !== selectedProvider.protocol)
+      ? customProtocol
+      : undefined;
+
+  const loadLiveModels = useCallback(async () => {
+    if (!selectedProvider) {
+      return;
+    }
+    setFetchingModels(true);
+    setFetchError(null);
+    try {
+      const models = await aiFetchModels({
+        provider_id: selectedProvider.id,
+        api_key: apiKey.trim() || undefined,
+        config_id: editingConfig?.id,
+        custom_base_url: effectiveBaseUrl,
+        custom_protocol: effectiveProtocol,
+      });
+      setLiveModels(models);
+      if (models.length > 0) {
+        setModelId((prev) => {
+          if (prev && models.some((m) => m.id === prev)) {
+            return prev;
+          }
+          return models[0].id;
+        });
+      }
+    } catch (err) {
+      const appErr = normalizeAppError(err);
+      const friendly = toFriendlyAiError(appErr, selectedProvider);
+      setLiveModels(null);
+      setFetchError(
+        `未能自动拉取官网实时模型列表（${friendly.title}），请手动输入模型 ID 或点重新拉取`,
+      );
+      // 拉取失败时才回退到内置参考型号（若有）
+      if (selectedProvider.models.length > 0) {
+        setModelId((prev) => prev || selectedProvider.models[0].id);
+      }
+    } finally {
+      setFetchingModels(false);
+    }
+  }, [selectedProvider, apiKey, editingConfig?.id, effectiveBaseUrl, effectiveProtocol]);
+
+  // 进入第 3 步时默认自动拉取官网 / 中转站最新模型列表
+  useEffect(() => {
+    if (step === 3) {
+      void loadLiveModels();
+    }
+  }, [step, loadLiveModels]);
+
   if (!selectedProvider) {
     return <div className="card">暂未加载到服务商配置。</div>;
   }
 
   const domesticP0 = providers.filter((p) => p.group === "domestic" && p.priority === "p0");
   const domesticP1 = providers.filter((p) => p.group === "domestic" && p.priority === "p1");
+  const customProviders = providers.filter((p) => p.group === "custom");
   const foreignProviders = providers.filter((p) => p.group === "foreign");
 
-  const visibleModels = fetchedModels ?? selectedProvider.models;
+  const isLiveList = liveModels !== null && liveModels.length > 0;
+  const baseModels = isLiveList ? liveModels : selectedProvider.models;
+  const searchLower = modelSearch.trim().toLowerCase();
+  const visibleModels = searchLower
+    ? baseModels.filter(
+        (m) =>
+          m.id.toLowerCase().includes(searchLower) || m.name.toLowerCase().includes(searchLower),
+      )
+    : baseModels;
+
   const activeModelId = customModelId.trim() || modelId;
 
   const keyHintCode = localKeyHint(apiKey, selectedProvider.key_prefix);
   const keyHint = describeKeyHint(keyHintCode, selectedProvider);
 
+  const baseUrlInvalid =
+    customBaseUrl.trim().length > 0 &&
+    !customBaseUrl.trim().startsWith("https://") &&
+    !customBaseUrl.trim().startsWith("http://");
+
   const handleSelectProvider = (provider: ProviderInfo) => {
     setSelectedProviderId(provider.id);
-    const rec = provider.models.find((m) => m.recommended)?.id ?? provider.models[0]?.id ?? "";
-    setModelId(rec);
+    setCustomBaseUrl("");
+    setCustomProtocol(provider.protocol);
+    setModelId("");
     setCustomModelId("");
-    setFetchedModels(null);
+    setModelSearch("");
+    setLiveModels(null);
     setFetchError(null);
     setTestError(null);
     setTestSuccess(null);
@@ -123,28 +207,9 @@ export function ModelWizard({
     }
   };
 
-  const handleRefreshModels = async () => {
-    setFetchingModels(true);
-    setFetchError(null);
-    try {
-      const models = await aiFetchModels({
-        provider_id: selectedProvider.id,
-        api_key: apiKey.trim() || undefined,
-        config_id: editingConfig?.id,
-      });
-      setFetchedModels(models);
-    } catch (err) {
-      const appErr = normalizeAppError(err);
-      const friendly = toFriendlyAiError(appErr, selectedProvider);
-      setFetchError(`刷新失败：${friendly.title}（已保留内置推荐列表）`);
-    } finally {
-      setFetchingModels(false);
-    }
-  };
-
   const handleTestAndSave = async () => {
     if (!activeModelId) {
-      setTestError({ code: "core.invalid_input", message: "请先选择一个模型" });
+      setTestError({ code: "core.invalid_input", message: "请先选择或输入一个模型 ID" });
       return;
     }
     setTesting(true);
@@ -156,6 +221,8 @@ export function ModelWizard({
         model_id: activeModelId,
         api_key: apiKey.trim() || undefined,
         config_id: editingConfig?.id,
+        custom_base_url: effectiveBaseUrl,
+        custom_protocol: effectiveProtocol,
       });
 
       const saved = await aiSaveConfig({
@@ -164,6 +231,8 @@ export function ModelWizard({
         display_name: displayName.trim() || undefined,
         model_id: activeModelId,
         api_key: apiKey.trim() || undefined,
+        custom_base_url: effectiveBaseUrl,
+        custom_protocol: effectiveProtocol,
         tested_ok: true,
       });
 
@@ -177,7 +246,7 @@ export function ModelWizard({
 
   const handleSaveWithoutTest = async () => {
     if (!activeModelId) {
-      setTestError({ code: "core.invalid_input", message: "请先选择一个模型" });
+      setTestError({ code: "core.invalid_input", message: "请先选择或输入一个模型 ID" });
       return;
     }
     setSaving(true);
@@ -189,6 +258,8 @@ export function ModelWizard({
         display_name: displayName.trim() || undefined,
         model_id: activeModelId,
         api_key: apiKey.trim() || undefined,
+        custom_base_url: effectiveBaseUrl,
+        custom_protocol: effectiveProtocol,
         tested_ok: false,
       });
       onComplete(saved);
@@ -199,7 +270,9 @@ export function ModelWizard({
     }
   };
 
-  const canProceedFromStep2 = isEditing || apiKey.trim().length > 0;
+  const baseUrlSatisfied =
+    !baseUrlInvalid && (!selectedProvider.requires_base_url || customBaseUrl.trim().length > 0);
+  const canProceedFromStep2 = (isEditing || apiKey.trim().length > 0) && baseUrlSatisfied;
   const friendlyError = testError ? toFriendlyAiError(testError, selectedProvider) : null;
 
   return (
@@ -207,7 +280,7 @@ export function ModelWizard({
       <header className="wizard-header">
         <div>
           <h2>{isEditing ? `编辑配置 · ${selectedProvider.name}` : "配置你的 AI 模型"}</h2>
-          <p className="muted">无需理解专业参数，跟着 3 步完成配置</p>
+          <p className="muted">无需理解复杂参数，跟着 3 步完成配置，第 3 步自动拉取最新可用模型</p>
         </div>
         {onCancel && (
           <button type="button" className="btn btn-ghost" onClick={onCancel}>
@@ -218,20 +291,21 @@ export function ModelWizard({
 
       <ol className="stepper" aria-label="配置步骤">
         <li className={step === 1 ? "active" : step > 1 ? "done" : ""}>
-          <span className="step-num">1</span> 选服务商
+          <span className="step-num">1</span> 选服务商 / 中转站
         </li>
         <li className={step === 2 ? "active" : step > 2 ? "done" : ""}>
           <span className="step-num">2</span> 填 API Key
+          {selectedProvider.requires_base_url ? " 与中转地址" : ""}
         </li>
         <li className={step === 3 ? "active" : ""}>
-          <span className="step-num">3</span> 选模型并测试
+          <span className="step-num">3</span> 选最新模型并测试
         </li>
       </ol>
 
       {step === 1 && (
         <div className="wizard-body">
           <div className="provider-group">
-            <h3>国内服务商（推荐，直接可用）</h3>
+            <h3>国内官方服务商（推荐，直接可用）</h3>
             <div className="provider-grid">
               {[...domesticP0, ...(showMoreDomestic ? domesticP1 : [])].map((provider) => {
                 const selected = provider.id === selectedProvider.id;
@@ -274,8 +348,40 @@ export function ModelWizard({
             )}
           </div>
 
+          {customProviders.length > 0 && (
+            <div className="provider-group">
+              <h3>第三方 API 中转站 / 自定义接口</h3>
+              <div className="provider-grid">
+                {customProviders.map((provider) => {
+                  const selected = provider.id === selectedProvider.id;
+                  return (
+                    <button
+                      key={provider.id}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`provider-card ${selected ? "selected" : ""}`}
+                      onClick={() => handleSelectProvider(provider)}
+                    >
+                      <div className="provider-card-top">
+                        <strong>{provider.name}</strong>
+                        <div className="badges">
+                          {provider.badges.map((b) => (
+                            <span key={b} className="badge badge-accent">
+                              {b}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <p className="muted">{provider.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="provider-group">
-            <h3>国外服务商（需要海外网络）</h3>
+            <h3>国外官方服务商（需要海外网络）</h3>
             <div className="provider-grid">
               {foreignProviders.map((provider) => {
                 const selected = provider.id === selectedProvider.id;
@@ -307,7 +413,7 @@ export function ModelWizard({
           <footer className="wizard-footer">
             <span className="muted">已选择：{selectedProvider.name}</span>
             <button type="button" className="btn btn-primary" onClick={() => setStep(2)}>
-              下一步：获取 API Key
+              下一步：填写凭证
             </button>
           </footer>
         </div>
@@ -317,28 +423,79 @@ export function ModelWizard({
         <div className="wizard-body">
           <div className="key-step-grid">
             <div className="card tutorial-card">
-              <h3>如何获取 {selectedProvider.name} 的 API Key</h3>
+              <h3>如何配置 {selectedProvider.name}</h3>
               <ol className="tutorial-list">
                 {selectedProvider.tutorial_steps.map((s, idx) => (
                   <li key={idx}>{s}</li>
                 ))}
               </ol>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => handleOpenUrl(selectedProvider.console_url)}
-              >
-                去官网获取 API Key ↗
-              </button>
+              {!selectedProvider.requires_base_url && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handleOpenUrl(selectedProvider.console_url)}
+                >
+                  去官网获取 API Key ↗
+                </button>
+              )}
             </div>
 
             <div className="card key-input-card">
-              <h3>粘贴你的 API Key</h3>
+              <h3>
+                {selectedProvider.requires_base_url
+                  ? "填写中转站地址与 API Key"
+                  : "粘贴你的 API Key"}
+              </h3>
               {isEditing && (
                 <p className="muted">
                   当前已保存密钥：<code>{editingConfig?.key_masked}</code>
                   。如不需要更换密钥，可直接留空进入下一步。
                 </p>
+              )}
+
+              {selectedProvider.requires_base_url && (
+                <>
+                  <label className="field-label" htmlFor="relay-base-url-input">
+                    中转站接口地址（Base URL，必填）
+                  </label>
+                  <input
+                    id="relay-base-url-input"
+                    type="url"
+                    className="text-input"
+                    value={customBaseUrl}
+                    onChange={(e) => {
+                      setCustomBaseUrl(e.target.value);
+                      setLiveModels(null);
+                      setTestError(null);
+                    }}
+                    placeholder="例如 https://api.example.com/v1 或 http://localhost:11434/v1"
+                    autoComplete="off"
+                  />
+                  {baseUrlInvalid && (
+                    <div className="hint-warn" role="status">
+                      接口地址必须以 https:// 或 http:// 开头
+                    </div>
+                  )}
+
+                  <label className="field-label" htmlFor="relay-protocol-select">
+                    中转站接口协议
+                  </label>
+                  <select
+                    id="relay-protocol-select"
+                    className="text-input"
+                    value={customProtocol}
+                    onChange={(e) => {
+                      setCustomProtocol(e.target.value as AiProtocol);
+                      setLiveModels(null);
+                    }}
+                  >
+                    {PROTOCOL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </>
               )}
 
               <label className="field-label" htmlFor="api-key-input">
@@ -352,6 +509,7 @@ export function ModelWizard({
                   value={apiKey}
                   onChange={(e) => {
                     setApiKey(e.target.value);
+                    setLiveModels(null);
                     setTestError(null);
                     setTestSuccess(null);
                   }}
@@ -394,6 +552,33 @@ export function ModelWizard({
                 </div>
               )}
 
+              {!selectedProvider.requires_base_url && (
+                <details className="advanced-box">
+                  <summary>使用第三方中转地址（可选）</summary>
+                  <div className="advanced-content">
+                    <label className="field-label" htmlFor="optional-base-url-input">
+                      自定义 Base URL（留空则使用官方默认地址）
+                    </label>
+                    <input
+                      id="optional-base-url-input"
+                      type="url"
+                      className="text-input"
+                      value={customBaseUrl}
+                      onChange={(e) => {
+                        setCustomBaseUrl(e.target.value);
+                        setLiveModels(null);
+                      }}
+                      placeholder={`官方默认：${selectedProvider.base_url}`}
+                    />
+                    {baseUrlInvalid && (
+                      <div className="hint-warn" role="status">
+                        接口地址必须以 https:// 或 http:// 开头
+                      </div>
+                    )}
+                  </div>
+                </details>
+              )}
+
               <p className="privacy-note">
                 🔒 你的 API Key 仅保存在本机系统钥匙串中，不会上传到任何第三方服务器。
               </p>
@@ -414,7 +599,7 @@ export function ModelWizard({
               disabled={!canProceedFromStep2}
               onClick={() => setStep(3)}
             >
-              下一步：选模型并测试
+              下一步：拉取最新模型列表
             </button>
           </footer>
         </div>
@@ -423,61 +608,116 @@ export function ModelWizard({
       {step === 3 && (
         <div className="wizard-body">
           <div className="card">
-            <h3>选择要使用的模型（已为你选好推荐款）</h3>
-            <div className="model-grid">
-              {visibleModels.map((model) => {
-                const selected = !customModelId.trim() && model.id === modelId;
-                return (
-                  <button
-                    key={model.id}
-                    type="button"
-                    aria-pressed={selected}
-                    className={`model-card ${selected ? "selected" : ""}`}
-                    onClick={() => {
-                      setModelId(model.id);
-                      setCustomModelId("");
-                      setTestError(null);
-                      setTestSuccess(null);
-                    }}
-                  >
-                    <div className="provider-card-top">
-                      <strong>{model.name}</strong>
-                      <div className="badges">
-                        {model.badges.map((b) => (
-                          <span key={b} className={`badge ${b === "推荐" ? "badge-accent" : ""}`}>
-                            {b}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="model-meta">
-                      <code>{model.id}</code>
-                      {model.estimated_cost_hint && (
-                        <span className="muted">{model.estimated_cost_hint}</span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="page-header" style={{ marginBottom: "0.75rem" }}>
+              <div>
+                <h3>
+                  {fetchingModels
+                    ? "正在拉取官网 / 中转站最新模型列表..."
+                    : isLiveList
+                      ? `最新可用模型列表（实时拉取，共 ${liveModels.length} 个）`
+                      : "选择或手动输入模型 ID"}
+                </h3>
+                <p className="muted">
+                  {isLiveList
+                    ? "以下列表直接来自服务商 / 中转站接口实时返回，确保模型名称真实可用"
+                    : "如果服务商未开放模型列表接口，请直接输入官网文档中的最新模型 ID"}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={fetchingModels}
+                onClick={() => void loadLiveModels()}
+              >
+                {fetchingModels ? "拉取中..." : "重新拉取"}
+              </button>
             </div>
 
-            <details className="advanced-box">
-              <summary>换其他模型或自定义名称（可选）</summary>
-              <div className="advanced-content">
-                <div className="advanced-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={fetchingModels}
-                    onClick={handleRefreshModels}
-                  >
-                    {fetchingModels ? "正在刷新官网列表..." : "刷新官网最新模型列表"}
-                  </button>
-                  {fetchError && <span className="hint-warn-inline">{fetchError}</span>}
-                </div>
+            {fetchError && (
+              <div className="hint-warn" role="status" style={{ marginBottom: "0.75rem" }}>
+                <span>{fetchError}</span>
+              </div>
+            )}
 
+            {baseModels.length > 6 && (
+              <div style={{ marginBottom: "0.75rem" }}>
+                <input
+                  type="search"
+                  aria-label="搜索模型"
+                  className="text-input"
+                  value={modelSearch}
+                  onChange={(e) => setModelSearch(e.target.value)}
+                  placeholder={`在 ${baseModels.length} 个模型中搜索（例如 deepseek、claude、gpt、qwen...）`}
+                />
+              </div>
+            )}
+
+            {fetchingModels && baseModels.length === 0 ? (
+              <p className="muted">正在连接接口获取模型列表，请稍候...</p>
+            ) : visibleModels.length > 0 ? (
+              <>
+                {!isLiveList && (
+                  <p className="muted" style={{ marginTop: 0 }}>
+                    参考型号（未能实时拉取，请以官网为准或直接在下方手动输入）：
+                  </p>
+                )}
+                <div className="model-grid" style={{ maxHeight: "340px", overflowY: "auto" }}>
+                  {visibleModels.map((model) => {
+                    const selected = !customModelId.trim() && model.id === modelId;
+                    return (
+                      <button
+                        key={model.id}
+                        type="button"
+                        aria-pressed={selected}
+                        className={`model-card ${selected ? "selected" : ""}`}
+                        onClick={() => {
+                          setModelId(model.id);
+                          setCustomModelId("");
+                          setTestError(null);
+                          setTestSuccess(null);
+                        }}
+                      >
+                        <div className="provider-card-top">
+                          <strong>{model.name}</strong>
+                          {model.badges.length > 0 && (
+                            <div className="badges">
+                              {model.badges.map((b) => (
+                                <span
+                                  key={b}
+                                  className={`badge ${b === "推荐" ? "badge-accent" : ""}`}
+                                >
+                                  {b}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="model-meta">
+                          <code>{model.id}</code>
+                          {model.estimated_cost_hint && (
+                            <span className="muted">{model.estimated_cost_hint}</span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              !fetchingModels && (
+                <p className="muted">
+                  {modelSearch.trim()
+                    ? `没有匹配“${modelSearch}”的模型，请清空搜索词或在下方手动输入模型 ID。`
+                    : "未拉取到模型列表，请在下方直接手动输入模型 ID。"}
+                </p>
+              )
+            )}
+
+            <details className="advanced-box" open={!isLiveList && !fetchingModels}>
+              <summary>手动输入模型 ID 或配置备注名（可选）</summary>
+              <div className="advanced-content">
                 <label className="field-label" htmlFor="custom-model-input">
-                  手动输入模型 ID（如火山方舟 ep- 接入点或新发布型号）
+                  手动输入模型 ID（如火山方舟 ep- 接入点或中转站自定义别名）
                 </label>
                 <input
                   id="custom-model-input"
@@ -594,7 +834,7 @@ export function ModelWizard({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={testing || saving}
+                    disabled={testing || saving || !activeModelId}
                     onClick={handleTestAndSave}
                   >
                     {testing ? "正在测试连接..." : "测试连接并保存"}

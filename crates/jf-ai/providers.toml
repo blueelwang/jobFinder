@@ -290,6 +290,27 @@ tutorial_steps = [
   recommended = true
 
 [[provider]]
+id = "custom_relay"
+name = "第三方 API 中转站（自定义）"
+description = "支持 One-API、New-API、OpenRouter、各类聚合中转站或本地 Ollama，一个地址畅用多家模型"
+group = "custom"
+protocol = "openai_compat"
+base_url = "https://api.openai.com/v1"
+console_url = "https://openrouter.ai/keys"
+billing_url = "https://openrouter.ai/credits"
+badges = ["支持中转站", "自定义地址", "多模型聚合"]
+needs_overseas_network = false
+requires_base_url = true
+order = 50
+priority = "p0"
+tutorial_steps = [
+  "打开你使用的第三方中转站后台，找到「接口地址（Base URL）」，例如 https://api.example.com/v1（如文档未写 /v1，OpenAI 兼容接口通常需要以 /v1 结尾）",
+  "在中转站后台创建并复制你的 API Key（令牌）",
+  "在右侧选择中转站使用的协议（绝大多数中转站选默认的「OpenAI 兼容」，Claude 专用中转选 Anthropic，Gemini 专用中转选 Gemini）",
+  "点击下一步后，应用会自动从中转站拉取该 Key 对应的全部可用模型列表"
+]
+
+[[provider]]
 id = "openai"
 name = "OpenAI（GPT）"
 description = "GPT 系列官方接口，综合能力出色，国内使用需要海外网络"

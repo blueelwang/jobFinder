@@ -31,6 +31,7 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<AiConfigRecord> {
         status: ConfigStatus::parse(&status_raw),
         last_tested_at: row.get("last_tested_at")?,
         custom_base_url: row.get("custom_base_url")?,
+        custom_protocol: row.get("custom_protocol")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -40,7 +41,7 @@ fn list_in_conn(conn: &Connection) -> CoreResult<Vec<AiConfigRecord>> {
     let mut stmt = conn
         .prepare(
             "SELECT id, provider_id, display_name, model_id, key_masked, is_default,
-                    status, last_tested_at, custom_base_url, created_at, updated_at
+                    status, last_tested_at, custom_base_url, custom_protocol, created_at, updated_at
              FROM ai_configs
              ORDER BY is_default DESC, updated_at DESC, created_at DESC",
         )
@@ -66,7 +67,7 @@ impl AiConfigRepository for SqliteAiConfigRepository {
         self.db.with_conn(|conn| {
             conn.query_row(
                 "SELECT id, provider_id, display_name, model_id, key_masked, is_default,
-                        status, last_tested_at, custom_base_url, created_at, updated_at
+                        status, last_tested_at, custom_base_url, custom_protocol, created_at, updated_at
                  FROM ai_configs
                  WHERE id = ?1",
                 params![id],
@@ -94,8 +95,8 @@ impl AiConfigRepository for SqliteAiConfigRepository {
             tx.execute(
                 "INSERT INTO ai_configs (
                     id, provider_id, display_name, model_id, key_masked, is_default,
-                    status, last_tested_at, custom_base_url, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                    status, last_tested_at, custom_base_url, custom_protocol, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(id) DO UPDATE SET
                     provider_id = excluded.provider_id,
                     display_name = excluded.display_name,
@@ -105,6 +106,7 @@ impl AiConfigRepository for SqliteAiConfigRepository {
                     status = excluded.status,
                     last_tested_at = excluded.last_tested_at,
                     custom_base_url = excluded.custom_base_url,
+                    custom_protocol = excluded.custom_protocol,
                     updated_at = excluded.updated_at",
                 params![
                     record.id,
@@ -116,6 +118,7 @@ impl AiConfigRepository for SqliteAiConfigRepository {
                     record.status.as_str(),
                     record.last_tested_at,
                     record.custom_base_url,
+                    record.custom_protocol,
                     record.created_at,
                     record.updated_at,
                 ],
@@ -243,6 +246,7 @@ mod tests {
             status: ConfigStatus::Untested,
             last_tested_at: None,
             custom_base_url: None,
+            custom_protocol: None,
             created_at: 100,
             updated_at,
         }

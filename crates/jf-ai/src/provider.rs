@@ -48,11 +48,21 @@ pub trait AiProvider: Send + Sync {
     }
 }
 
-/// 按服务商协议构建对应适配器。
+/// 按服务商协议（可被第三方中转站自定义协议覆盖）构建对应适配器。
 pub fn build_provider(
     info: &ProviderInfo,
     api_key: String,
     base_url_override: Option<&str>,
+    timeout: Duration,
+) -> Result<Arc<dyn AiProvider>, AiError> {
+    build_provider_with_protocol(info, api_key, base_url_override, None, timeout)
+}
+
+pub fn build_provider_with_protocol(
+    info: &ProviderInfo,
+    api_key: String,
+    base_url_override: Option<&str>,
+    protocol_override: Option<Protocol>,
     timeout: Duration,
 ) -> Result<Arc<dyn AiProvider>, AiError> {
     let base_url = base_url_override
@@ -60,7 +70,7 @@ pub fn build_provider(
         .filter(|s| !s.is_empty())
         .unwrap_or(info.base_url.as_str());
 
-    match info.protocol {
+    match protocol_override.unwrap_or(info.protocol) {
         Protocol::OpenaiCompat => Ok(Arc::new(OpenAiCompatProvider::with_timeout(
             base_url, api_key, timeout,
         )?)),

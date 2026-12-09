@@ -9,6 +9,7 @@ use rusqlite::Connection;
 const MIGRATIONS: &[(i32, &str)] = &[
     (1, include_str!("../migrations/0001_ai_configs.sql")),
     (2, include_str!("../migrations/0002_core_tables.sql")),
+    (3, include_str!("../migrations/0003_ai_config_protocol.sql")),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,7 +115,7 @@ mod tests {
                         .map_err(|e| CoreError::Storage(e.to_string()))
                 })
                 .unwrap();
-            assert_eq!(v, 2);
+            assert_eq!(v, 3);
         }
 
         // 第二次打开应幂等通过

@@ -11,6 +11,7 @@ const PROVIDERS_TOML: &str = include_str!("../providers.toml");
 pub enum Group {
     Domestic,
     Foreign,
+    Custom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +20,25 @@ pub enum Protocol {
     OpenaiCompat,
     Anthropic,
     Gemini,
+}
+
+impl Protocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenaiCompat => "openai_compat",
+            Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "openai_compat" => Some(Self::OpenaiCompat),
+            "anthropic" => Some(Self::Anthropic),
+            "gemini" => Some(Self::Gemini),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +64,9 @@ pub struct ProviderInfo {
     pub badges: Vec<String>,
     #[serde(default)]
     pub needs_overseas_network: bool,
+    /// 为 true 时表示第三方中转站 / 自定义服务商，需要用户填写 Base URL。
+    #[serde(default)]
+    pub requires_base_url: bool,
     pub order: u32,
     pub priority: Priority,
     #[serde(default)]
@@ -121,7 +144,7 @@ impl Registry {
             if p.tutorial_steps.is_empty() {
                 return Err(RegistryError(format!("{}: tutorial_steps is empty", p.id)));
             }
-            if p.models.is_empty() {
+            if !p.requires_base_url && p.models.is_empty() {
                 return Err(RegistryError(format!("{}: models is empty", p.id)));
             }
         }
@@ -155,12 +178,17 @@ mod tests {
         for p in r.all() {
             assert!(!p.description.is_empty(), "{} missing description", p.id);
             assert!(!p.tutorial_steps.is_empty(), "{} missing tutorial", p.id);
-            assert!(
-                p.models.iter().any(|m| m.recommended),
-                "{} must have at least one recommended model",
-                p.id
-            );
+            if !p.requires_base_url {
+                assert!(
+                    p.models.iter().any(|m| m.recommended),
+                    "{} must have at least one recommended model",
+                    p.id
+                );
+            }
         }
+        let relay = r.get("custom_relay").expect("custom_relay must exist");
+        assert!(relay.requires_base_url);
+        assert_eq!(relay.group, Group::Custom);
     }
 
     #[test]
@@ -209,6 +237,7 @@ mod tests {
             [
                 "anthropic",
                 "bailian",
+                "custom_relay",
                 "deepseek",
                 "gemini",
                 "moonshot",
