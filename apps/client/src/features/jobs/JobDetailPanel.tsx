@@ -3,11 +3,13 @@ import {
   jobAnalyze,
   jobDetail,
   jobInsightLatest,
+  listenJobAnalyzeProgress,
   normalizeAppError,
   openExternalUrl,
   sourceLogin,
   type AppErrorPayload,
   type Education,
+  type JobAnalyzeProgress,
   type JobInsightResponse,
   type JobMarkKind,
   type SalaryRange,
@@ -94,6 +96,46 @@ function scoreBadgeClass(score: number): string {
   return "status-muted";
 }
 
+const ANALYZE_STAGE_STEPS: {
+  key: "preparing" | "checking_cache" | "calling_ai" | "saving";
+  label: string;
+}[] = [
+  { key: "preparing", label: "1. 准备简历与 JD" },
+  { key: "checking_cache", label: "2. 检查缓存" },
+  { key: "calling_ai", label: "3. AI 深度推理" },
+  { key: "saving", label: "4. 生成报告" },
+];
+
+function analyzeStageIndex(stage: JobAnalyzeProgress["stage"]): number {
+  switch (stage) {
+    case "preparing":
+      return 0;
+    case "checking_cache":
+      return 1;
+    case "calling_ai":
+      return 2;
+    case "saving":
+      return 3;
+    case "done":
+      return 4;
+    default:
+      return -1;
+  }
+}
+
+function getAiWaitSubHint(elapsedSec: number): string {
+  if (elapsedSec < 6) {
+    return "正在逐条对照你的简历经历与岗位核心要求...";
+  }
+  if (elapsedSec < 15) {
+    return "正在评估欠缺能力、公司吸引力与岗位成长前景...";
+  }
+  if (elapsedSec < 30) {
+    return "正在生成个性化沟通打招呼话术与结构化报告...";
+  }
+  return "模型仍在深度思考中（长简历或推理模型耗时稍长，请稍候，超时会自动提示）...";
+}
+
 export interface JobDetailPanelProps {
   scoredJob: ScoredJob;
   onClose: () => void;
@@ -117,6 +159,8 @@ export function JobDetailPanel({
   const [insight, setInsight] = useState<JobInsightResponse | null>(null);
   const [loadingCached, setLoadingCached] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeProgress, setAnalyzeProgress] = useState<JobAnalyzeProgress | null>(null);
+  const [analyzeElapsedSec, setAnalyzeElapsedSec] = useState(0);
   const [refreshingDetail, setRefreshingDetail] = useState(false);
   const [detailError, setDetailError] = useState<AppErrorPayload | null>(null);
   const [error, setError] = useState<AppErrorPayload | null>(null);
@@ -187,10 +231,50 @@ export function JobDetailPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored.id]);
 
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenJobAnalyzeProgress((progress) => {
+      if (active && progress.job_id === stored.id) {
+        setAnalyzeProgress(progress);
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, [stored.id]);
+
+  useEffect(() => {
+    if (!analyzing) {
+      setAnalyzeElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setAnalyzeElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [analyzing]);
+
   const handleAnalyze = useCallback(
     async (forceRefresh: boolean) => {
       setAnalyzing(true);
       setError(null);
+      setAnalyzeProgress({
+        job_id: stored.id,
+        stage: "preparing",
+        percent: 12,
+        message: "正在准备简历与本岗位 JD，准备启动 AI 深度分析...",
+      });
       try {
         const res = await jobAnalyze({
           job_id: stored.id,
@@ -201,6 +285,7 @@ export function JobDetailPanel({
         setError(normalizeAppError(err));
       } finally {
         setAnalyzing(false);
+        setAnalyzeProgress(null);
       }
     },
     [stored.id],
@@ -247,9 +332,17 @@ export function JobDetailPanel({
   };
 
   const friendlyAiErr =
-    error && error.code.startsWith("ai.") && error.code !== "ai.not_configured"
+    error &&
+    ((error.code.startsWith("ai.") && error.code !== "ai.not_configured") ||
+      error.code === "secret.store_error")
       ? toFriendlyAiError(error)
       : null;
+
+  const displayedAnalyzePercent = analyzeProgress
+    ? analyzeProgress.stage === "calling_ai"
+      ? Math.min(88, Math.max(analyzeProgress.percent, 50 + Math.floor(analyzeElapsedSec * 1.4)))
+      : analyzeProgress.percent
+    : 0;
 
   const companyMetaParts = [stored.company_size, stored.financing_stage, stored.industry].filter(
     (v): v is string => Boolean(v && v.trim()),
@@ -475,6 +568,79 @@ export function JobDetailPanel({
           <p className="muted">正在检查是否已有缓存的分析结果...</p>
         )}
 
+        {analyzing && analyzeProgress && (
+          <div
+            className="card"
+            role="status"
+            aria-live="polite"
+            style={{
+              marginTop: "0.5rem",
+              marginBottom: "0.75rem",
+              padding: "0.9rem 1rem",
+              background: "var(--surface-subtle)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "0.75rem",
+                marginBottom: "0.45rem",
+              }}
+            >
+              <strong style={{ fontSize: "0.92rem" }}>{analyzeProgress.message}</strong>
+              <span className="muted" style={{ fontSize: "0.84rem", whiteSpace: "nowrap" }}>
+                {displayedAnalyzePercent}% · 已用 {analyzeElapsedSec} 秒
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="AI 匹配度分析进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={displayedAnalyzePercent}
+              style={{
+                height: "8px",
+                borderRadius: "999px",
+                background: "var(--border)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${Math.min(100, Math.max(5, displayedAnalyzePercent))}%`,
+                  background: "var(--accent)",
+                  transition: "width 300ms ease",
+                }}
+              />
+            </div>
+            {analyzeProgress.stage === "calling_ai" && (
+              <p className="muted" style={{ margin: "0.5rem 0 0", fontSize: "0.84rem" }}>
+                {getAiWaitSubHint(analyzeElapsedSec)}
+              </p>
+            )}
+            <div className="badges" style={{ marginTop: "0.6rem" }}>
+              {ANALYZE_STAGE_STEPS.map((step, idx) => {
+                const currentIdx = analyzeStageIndex(analyzeProgress.stage);
+                const isDone = currentIdx > idx;
+                const isActive = currentIdx === idx;
+                return (
+                  <span
+                    key={step.key}
+                    className={`badge ${isDone ? "status-ok" : isActive ? "badge-accent" : ""}`}
+                  >
+                    {isDone ? "✓ " : isActive ? "● " : ""}
+                    {step.label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="result-card error" role="alert" style={{ marginTop: "0.5rem" }}>
             <div>
@@ -495,7 +661,9 @@ export function JobDetailPanel({
                   去导入简历
                 </button>
               )}
-              {(error.code === "ai.not_configured" || error.code.startsWith("ai.")) &&
+              {(error.code === "ai.not_configured" ||
+                error.code.startsWith("ai.") ||
+                error.code === "secret.store_error") &&
                 onOpenModelSettings && (
                   <button
                     type="button"

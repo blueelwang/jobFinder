@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jf_ai::prompts::{
     JOB_INSIGHT_SYSTEM, JOB_INSIGHT_VERSION, RESUME_REVIEW_SYSTEM, RESUME_REVIEW_VERSION,
@@ -44,6 +44,34 @@ pub struct ResumeReviewResponse {
     pub cached: bool,
     pub model_id: String,
     pub created_at: i64,
+}
+
+const JOB_ANALYZE_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// 实时推送给前端的职位 AI 匹配度分析进度。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobAnalyzeProgress {
+    pub job_id: String,
+    /// `"preparing"` | `"checking_cache"` | `"calling_ai"` | `"saving"` | `"done"` | `"error"`
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
+}
+
+impl JobAnalyzeProgress {
+    pub fn new(
+        job_id: impl Into<String>,
+        stage: impl Into<String>,
+        percent: u8,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            job_id: job_id.into(),
+            stage: stage.into(),
+            percent: percent.min(100),
+            message: message.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -281,6 +309,21 @@ impl IntelligenceService {
         &self,
         input: JobAnalyzeInput,
     ) -> Result<JobInsightResponse, AppErrorPayload> {
+        self.analyze_job_with_progress(input, |_| {}).await
+    }
+
+    pub async fn analyze_job_with_progress(
+        &self,
+        input: JobAnalyzeInput,
+        on_progress: impl Fn(JobAnalyzeProgress) + Send + Sync,
+    ) -> Result<JobInsightResponse, AppErrorPayload> {
+        on_progress(JobAnalyzeProgress::new(
+            &input.job_id,
+            "preparing",
+            15,
+            "正在加载本地简历与职位 JD 并执行敏感信息脱敏...",
+        ));
+
         let profile = self.profile_repo.get_default()?;
         let resume = profile.current_resume.ok_or_else(|| {
             AppErrorPayload::new("profile.no_resume", "请先在「简历档案」导入你的简历")
@@ -318,12 +361,29 @@ impl IntelligenceService {
             &resume_text,
         ]);
 
+        on_progress(JobAnalyzeProgress::new(
+            &stored_job.id,
+            "checking_cache",
+            30,
+            if input.force_refresh {
+                "已开启强制重新分析，准备请求 AI 模型..."
+            } else {
+                "正在检查是否已有同简历同 JD 的本地缓存..."
+            },
+        ));
+
         if !input.force_refresh
             && let Some(cached) = self
                 .analysis_repo
                 .find_by_hash("job_insight", &input_hash)?
             && let Ok(parsed) = serde_json::from_str::<JobInsightResult>(&cached.result_json)
         {
+            on_progress(JobAnalyzeProgress::new(
+                &stored_job.id,
+                "done",
+                100,
+                "已命中本地缓存报告！",
+            ));
             return Ok(JobInsightResponse {
                 record_id: cached.id,
                 job_id: stored_job.id,
@@ -333,6 +393,16 @@ impl IntelligenceService {
                 created_at: cached.created_at,
             });
         }
+
+        on_progress(JobAnalyzeProgress::new(
+            &stored_job.id,
+            "calling_ai",
+            50,
+            format!(
+                "正在调用 AI 模型（{model_id}）深度比对简历与 JD（通常需 10~30 秒，最长等待 {} 秒）...",
+                JOB_ANALYZE_TIMEOUT.as_secs()
+            ),
+        ));
 
         let req = ChatRequest {
             model: model_id.clone(),
@@ -347,9 +417,47 @@ impl IntelligenceService {
             json_mode: true,
         };
 
-        let (result, used_model) = chat_json::<JobInsightResult>(provider.as_ref(), req)
-            .await
-            .map_err(|e| AppErrorPayload::from_ai(&e, Some(&provider_info)))?;
+        let (result, used_model) = match tokio::time::timeout(
+            JOB_ANALYZE_TIMEOUT,
+            chat_json::<JobInsightResult>(provider.as_ref(), req),
+        )
+        .await
+        {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(e)) => {
+                let err = AppErrorPayload::from_ai(&e, Some(&provider_info));
+                on_progress(JobAnalyzeProgress::new(
+                    &stored_job.id,
+                    "error",
+                    100,
+                    err.message.clone(),
+                ));
+                return Err(err);
+            }
+            Err(_) => {
+                let err = AppErrorPayload::new(
+                    "ai.timeout",
+                    format!(
+                        "AI 匹配度分析超过 {} 秒超时（当前模型响应较慢或为推理模型），请重试或换用更快的模型。",
+                        JOB_ANALYZE_TIMEOUT.as_secs()
+                    ),
+                );
+                on_progress(JobAnalyzeProgress::new(
+                    &stored_job.id,
+                    "error",
+                    100,
+                    err.message.clone(),
+                ));
+                return Err(err);
+            }
+        };
+
+        on_progress(JobAnalyzeProgress::new(
+            &stored_job.id,
+            "saving",
+            90,
+            "AI 分析完成，正在保存匹配度深度报告...",
+        ));
 
         let now = now_unix();
         let record_id = Uuid::new_v4().to_string();
@@ -367,6 +475,13 @@ impl IntelligenceService {
             result_json,
             created_at: now,
         })?;
+
+        on_progress(JobAnalyzeProgress::new(
+            &stored_job.id,
+            "done",
+            100,
+            "匹配度深度分析完成！",
+        ));
 
         Ok(JobInsightResponse {
             record_id,

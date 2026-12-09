@@ -28,8 +28,8 @@ pub use ai_service::{
 };
 pub use error::{AppErrorDetail, AppErrorPayload};
 pub use intelligence_service::{
-    IntelligenceService, JobAnalyzeInput, JobInsightResponse, QuizGenerateInput, QuizSubmitInput,
-    ResumeReviewInput, ResumeReviewResponse, SkillMapInput,
+    IntelligenceService, JobAnalyzeInput, JobAnalyzeProgress, JobInsightResponse,
+    QuizGenerateInput, QuizSubmitInput, ResumeReviewInput, ResumeReviewResponse, SkillMapInput,
 };
 pub use job_service::{
     JobListFilter, JobMarkInput, JobSearchInput, JobSearchResponse, JobService, ManualJobInput,
@@ -313,6 +313,16 @@ impl AppFacade {
         input: JobAnalyzeInput,
     ) -> Result<JobInsightResponse, AppErrorPayload> {
         self.intel.analyze_job(input).await
+    }
+
+    pub async fn job_analyze_with_progress(
+        &self,
+        input: JobAnalyzeInput,
+        on_progress: impl Fn(JobAnalyzeProgress) + Send + Sync,
+    ) -> Result<JobInsightResponse, AppErrorPayload> {
+        self.intel
+            .analyze_job_with_progress(input, on_progress)
+            .await
     }
 
     pub fn job_insight_latest(

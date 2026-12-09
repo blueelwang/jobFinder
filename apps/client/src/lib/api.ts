@@ -674,6 +674,24 @@ export async function resumeReviewHistory(): Promise<ResumeReviewResponse[]> {
   return invoke<ResumeReviewResponse[]>("resume_review_history");
 }
 
+export interface JobAnalyzeProgress {
+  job_id: string;
+  stage: "preparing" | "checking_cache" | "calling_ai" | "saving" | "done" | "error";
+  percent: number;
+  message: string;
+}
+
+export async function listenJobAnalyzeProgress(
+  handler: (progress: JobAnalyzeProgress) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<JobAnalyzeProgress>("job-analyze-progress", (event) => {
+    handler(event.payload);
+  });
+}
+
 export async function jobAnalyze(input: {
   job_id: string;
   force_refresh?: boolean;

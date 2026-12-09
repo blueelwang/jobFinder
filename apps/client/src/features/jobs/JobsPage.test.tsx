@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JobsPage } from "./JobsPage";
 import * as api from "../../lib/api";
@@ -17,6 +17,7 @@ vi.mock("../../lib/api", async () => {
     jobMark: vi.fn(),
     jobDetail: vi.fn(),
     jobInsightLatest: vi.fn(),
+    listenJobAnalyzeProgress: vi.fn().mockResolvedValue(() => {}),
     jobAnalyze: vi.fn(),
     openExternalUrl: vi.fn(),
   };
@@ -176,6 +177,7 @@ describe("JobsPage", () => {
     vi.mocked(api.profileGet).mockResolvedValue(PROFILE);
     vi.mocked(api.jobsListCached).mockResolvedValue(SAMPLE_JOBS);
     vi.mocked(api.jobInsightLatest).mockResolvedValue(null);
+    vi.mocked(api.listenJobAnalyzeProgress).mockResolvedValue(() => {});
     vi.mocked(api.jobAnalyze).mockResolvedValue(SAMPLE_INSIGHT);
     vi.mocked(api.openExternalUrl).mockResolvedValue(undefined);
   });
@@ -285,5 +287,64 @@ describe("JobsPage", () => {
     expect(
       await screen.findByText(/招聘平台触发了安全验证，请在弹出的窗口中由本人完成验证后重试/),
     ).toBeInTheDocument();
+  });
+
+  it("shows live progress bar and backend stage updates while AI job analysis is running", async () => {
+    vi.mocked(api.jobsListCached).mockResolvedValue(SAMPLE_JOBS);
+    const progressRef: { current: ((p: api.JobAnalyzeProgress) => void) | null } = {
+      current: null,
+    };
+    vi.mocked(api.listenJobAnalyzeProgress).mockImplementation(async (handler) => {
+      progressRef.current = handler;
+      return () => {};
+    });
+
+    let resolveAnalyze!: (val: api.JobInsightResponse) => void;
+    vi.mocked(api.jobAnalyze).mockImplementation(
+      () =>
+        new Promise<api.JobInsightResponse>((resolve) => {
+          resolveAnalyze = resolve;
+        }),
+    );
+
+    render(<JobsPage />);
+    expect(await screen.findByText("资深 Rust 后端工程师")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "查看详情与 AI 分析 →" }));
+    await waitFor(() => {
+      expect(api.jobInsightLatest).toHaveBeenCalledWith("boss:1001");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "✨ AI 匹配度分析" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("progressbar", { name: "AI 匹配度分析进度" })).toBeInTheDocument();
+    });
+
+    act(() => {
+      progressRef.current?.({
+        job_id: "boss:1001",
+        stage: "calling_ai",
+        percent: 50,
+        message: "正在调用 AI 模型（deepseek-chat）深度比对简历与 JD...",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/正在调用 AI 模型（deepseek-chat）/)).toBeInTheDocument();
+      expect(screen.getByRole("progressbar", { name: "AI 匹配度分析进度" })).toHaveAttribute(
+        "aria-valuenow",
+        "50",
+      );
+    });
+
+    act(() => {
+      resolveAnalyze(SAMPLE_INSIGHT);
+    });
+
+    expect(await screen.findByText("强烈推荐")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("progressbar", { name: "AI 匹配度分析进度" }),
+    ).not.toBeInTheDocument();
   });
 });

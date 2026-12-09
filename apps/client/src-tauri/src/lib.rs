@@ -215,10 +215,14 @@ fn resume_review_history(
 
 #[tauri::command]
 async fn job_analyze(
+    app_handle: AppHandle,
     app: State<'_, AppFacade>,
     input: JobAnalyzeInput,
 ) -> Result<JobInsightResponse, AppErrorPayload> {
-    app.job_analyze(input).await
+    app.job_analyze_with_progress(input, move |progress| {
+        let _ = app_handle.emit("job-analyze-progress", &progress);
+    })
+    .await
 }
 
 #[tauri::command]
