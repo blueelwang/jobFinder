@@ -152,6 +152,37 @@ export function JobDetailPanel({
     };
   }, [stored.id]);
 
+  // 列表页通常不含完整 JD：打开详情时若本地尚未缓存 JD 正文，自动从原站拉取一次
+  useEffect(() => {
+    if (job.source === "manual" || job.description.trim().length > 0) {
+      return;
+    }
+    let cancelled = false;
+    setRefreshingDetail(true);
+    jobDetail(stored.id, true)
+      .then((updated) => {
+        if (!cancelled) {
+          onJobUpdated?.(updated);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(normalizeAppError(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setRefreshingDetail(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // 仅在切换职位且描述为空时触发一次自动拉取
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored.id]);
+
   const handleAnalyze = useCallback(
     async (forceRefresh: boolean) => {
       setAnalyzing(true);
@@ -713,10 +744,36 @@ export function JobDetailPanel({
 
       {/* 完整 JD 正文 */}
       <div className="card">
-        <h3 style={{ margin: "0 0 0.65rem" }}>完整职位描述（JD）</h3>
-        <div style={{ whiteSpace: "pre-wrap", fontSize: "0.92rem", lineHeight: 1.65 }}>
-          {job.description || "暂无职位描述"}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.75rem",
+            marginBottom: "0.65rem",
+          }}
+        >
+          <h3 style={{ margin: 0 }}>完整职位描述（JD）</h3>
+          {job.source !== "manual" && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={refreshingDetail}
+              onClick={handleRefreshRemote}
+            >
+              {refreshingDetail ? "正在拉取..." : "重新拉取 JD"}
+            </button>
+          )}
         </div>
+        {refreshingDetail && !job.description.trim() ? (
+          <p className="muted" style={{ margin: 0 }}>
+            正在从原平台加载完整职位描述（JD）...
+          </p>
+        ) : (
+          <div style={{ whiteSpace: "pre-wrap", fontSize: "0.92rem", lineHeight: 1.65 }}>
+            {job.description || "暂无职位描述（可点击右上角「重新拉取 JD」或前往原平台查看）"}
+          </div>
+        )}
       </div>
     </section>
   );

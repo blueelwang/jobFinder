@@ -60,6 +60,14 @@ pub trait StoredJobSource: JobSource {
     ) -> Result<(Vec<StoredJob>, bool), SourceError>;
 
     async fn detail_stored(&self, id: &SourceJobId) -> Result<StoredJob, SourceError>;
+
+    async fn detail_stored_with_url(
+        &self,
+        id: &SourceJobId,
+        _url_override: Option<&str>,
+    ) -> Result<StoredJob, SourceError> {
+        self.detail_stored(id).await
+    }
 }
 
 #[async_trait]
@@ -74,6 +82,14 @@ impl StoredJobSource for BossZhipinSource {
 
     async fn detail_stored(&self, id: &SourceJobId) -> Result<StoredJob, SourceError> {
         BossZhipinSource::detail_stored(self, id).await
+    }
+
+    async fn detail_stored_with_url(
+        &self,
+        id: &SourceJobId,
+        url_override: Option<&str>,
+    ) -> Result<StoredJob, SourceError> {
+        BossZhipinSource::detail_stored_with_url(self, id, url_override).await
     }
 }
 
@@ -197,11 +213,20 @@ impl SourceRegistry {
         Ok((jobs, job_page.has_more))
     }
 
-    /// 按 `source_id` 获取单个职位详情并返回 `StoredJob`。
+    /// 按 `source_id` 获取单个职位详情并返回 `StoredJob`（可传入原站完整链接以保留会话参数）。
     pub async fn detail_stored(
         &self,
         source_id: &str,
         id: &SourceJobId,
+    ) -> Result<StoredJob, SourceError> {
+        self.detail_stored_with_url(source_id, id, None).await
+    }
+
+    pub async fn detail_stored_with_url(
+        &self,
+        source_id: &str,
+        id: &SourceJobId,
+        url_override: Option<&str>,
     ) -> Result<StoredJob, SourceError> {
         let entry = self
             .sources
@@ -209,7 +234,7 @@ impl SourceRegistry {
             .ok_or_else(|| SourceError::Parse(format!("unknown job source: {source_id}")))?;
 
         if let Some(stored) = &entry.stored_source {
-            return stored.detail_stored(id).await;
+            return stored.detail_stored_with_url(id, url_override).await;
         }
 
         let job = entry.job_source.detail(id).await?;

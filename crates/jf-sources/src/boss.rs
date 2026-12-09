@@ -129,14 +129,16 @@ pub const DETAIL_EXTRACT_SCRIPT: &str = r##"(() => {
   }
   const idMatch = href.match(/job_detail\/([^./?]+)/);
   const id = idMatch ? idMatch[1] : "";
-  const title = (document.querySelector(".job-banner .name h1, .info-primary .name h1")?.textContent || "").trim();
-  const salary = (document.querySelector(".job-banner .salary, .info-primary .salary")?.textContent || "").trim();
-  const city = (document.querySelector(".text-city")?.textContent || "").trim();
+  const titleEl = document.querySelector(".job-banner .name h1, .info-primary .name h1, .job-detail-box .job-name, h1");
+  const title = (titleEl?.textContent || "").trim();
+  const salary = (document.querySelector(".job-banner .salary, .info-primary .salary, .job-detail-box .job-salary")?.textContent || "").trim();
+  const city = (document.querySelector(".text-city, .job-banner .text-desc")?.textContent || "").trim();
   const experience = (document.querySelector(".text-experiece, .text-experience")?.textContent || "").trim();
   const education = (document.querySelector(".text-degree")?.textContent || "").trim();
-  const company = (document.querySelector(".sider-company .company-info a[title], .company-info .name")?.textContent || "").trim();
-  const description = (document.querySelector(".job-sec-text")?.textContent || "").trim();
-  const skills = Array.from(document.querySelectorAll(".job-keyword-list li"))
+  const company = (document.querySelector(".sider-company .company-info a[title], .company-info .name, .sider-company a[ka*='company']")?.textContent || "").trim();
+  const descEl = document.querySelector(".job-detail-section .job-sec-text, .job-sec-text, .job-detail-body .desc, .detail-content .text");
+  const description = ((descEl && (descEl.innerText || descEl.textContent)) || "").trim();
+  const skills = Array.from(document.querySelectorAll(".job-keyword-list li, .job-detail-section .tag-list li"))
     .map((el) => (el.textContent || "").trim())
     .filter(Boolean);
   const benefits = Array.from(document.querySelectorAll(".job-tags span"))
@@ -534,10 +536,22 @@ impl BossZhipinSource {
         parse_search_payload(&raw)
     }
 
-    /// 获取单个职位详情并返回 `StoredJob`。
+    /// 获取单个职位详情并返回 `StoredJob`（优先复用搜索卡片带 `securityId` 的完整链接）。
     pub async fn detail_stored(&self, id: &SourceJobId) -> Result<StoredJob, SourceError> {
+        self.detail_stored_with_url(id, None).await
+    }
+
+    pub async fn detail_stored_with_url(
+        &self,
+        id: &SourceJobId,
+        url_override: Option<&str>,
+    ) -> Result<StoredJob, SourceError> {
         self.throttle.acquire().await?;
-        let url = job_url(id);
+        let url = url_override
+            .map(str::trim)
+            .filter(|u| u.starts_with("https://"))
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| job_url(id));
         let raw = self
             .browser
             .load_and_extract(&url, DETAIL_EXTRACT_SCRIPT)

@@ -258,7 +258,8 @@ impl BrowserPort for TauriBrowserPort {
     try {{
       var p = JSON.parse(raw);
       if (p.challenge || p.logged_out || p.logged_in === true) return true;
-      if (typeof p.title === "string" && p.title.length > 0) return true;
+      if (typeof p.description === "string" && p.description.trim().length > 0) return true;
+      if (typeof p.title === "string" && p.title.length > 0 && attempts >= 4) return true;
       if (Array.isArray(p.jobs) && p.jobs.length > 0) {{
         // 针对无限滚动列表（如 BOSS 直聘默认首屏仅 15 条），温和向下滚动最多 2 次加载约 30 条
         if (p.jobs.length < 28 && scrollRounds < 2 && p.jobs.length !== lastJobCount) {{

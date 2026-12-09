@@ -257,11 +257,68 @@ impl JobService {
         if refresh_remote && stored.job.source.0 != "manual" {
             let fresh = self
                 .sources
-                .detail_stored(&stored.job.source.0, &stored.job.source_job_id)
+                .detail_stored_with_url(
+                    &stored.job.source.0,
+                    &stored.job.source_job_id,
+                    Some(&stored.job.url),
+                )
                 .await
                 .map_err(map_source_error)?;
-            self.job_repo.upsert_batch(std::slice::from_ref(&fresh))?;
-            stored = fresh;
+
+            // 用详情页信息补全已有缓存，保留列表页中更完整的字段（如原链接、公司、城市等）
+            let mut merged = stored;
+            if !fresh.job.title.trim().is_empty() {
+                merged.job.title = fresh.job.title;
+            }
+            if !fresh.job.company.trim().is_empty() {
+                merged.job.company = fresh.job.company;
+            }
+            if !fresh.job.city.trim().is_empty() {
+                merged.job.city = fresh.job.city;
+            }
+            if fresh.job.district.is_some() {
+                merged.job.district = fresh.job.district;
+            }
+            if fresh.job.salary.is_some() {
+                merged.job.salary = fresh.job.salary;
+                merged.job.salary_note = fresh.job.salary_note;
+            } else if merged.job.salary.is_none() && fresh.job.salary_note.is_some() {
+                merged.job.salary_note = fresh.job.salary_note;
+            }
+            if fresh.job.min_years.is_some() {
+                merged.job.min_years = fresh.job.min_years;
+            }
+            if fresh.job.education != Education::Any {
+                merged.job.education = fresh.job.education;
+            }
+            if !fresh.job.skills.is_empty() {
+                merged.job.skills = fresh.job.skills;
+            }
+            if !fresh.job.description.trim().is_empty() {
+                merged.job.description = fresh.job.description;
+            }
+            if fresh.company_size.is_some() {
+                merged.company_size = fresh.company_size;
+            }
+            if fresh.financing_stage.is_some() {
+                merged.financing_stage = fresh.financing_stage;
+            }
+            if fresh.industry.is_some() {
+                merged.industry = fresh.industry;
+            }
+            if fresh.hr_name.is_some() {
+                merged.hr_name = fresh.hr_name;
+            }
+            if fresh.hr_active.is_some() {
+                merged.hr_active = fresh.hr_active;
+            }
+            if !fresh.benefits.is_empty() {
+                merged.benefits = fresh.benefits;
+            }
+            merged.fetched_at = fresh.fetched_at;
+
+            self.job_repo.upsert_batch(std::slice::from_ref(&merged))?;
+            stored = merged;
         }
 
         let mut list = self.score_and_sort(
