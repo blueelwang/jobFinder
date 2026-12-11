@@ -228,7 +228,7 @@ impl ProfileService {
                                 "提示词版本：{RESUME_PARSE_VERSION}\n\n请解析以下简历正文：\n\n{ai_input}"
                             )),
                         ],
-                        max_tokens: Some(4096),
+                        max_tokens: None,
                         temperature: Some(0.1),
                         json_mode: true,
                     };

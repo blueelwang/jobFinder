@@ -3,6 +3,7 @@ import {
   jobAnalyze,
   jobDetail,
   jobInsightLatest,
+  jobOpenInPlatform,
   listenJobAnalyzeProgress,
   normalizeAppError,
   openExternalUrl,
@@ -304,6 +305,15 @@ export function JobDetailPanel({
     }
   };
 
+  const handleOpenInPlatform = async () => {
+    setOpenUrlError(null);
+    try {
+      await jobOpenInPlatform(stored.id);
+    } catch (err) {
+      setOpenUrlError(normalizeAppError(err).message);
+    }
+  };
+
   const handleOpenExternal = async () => {
     setOpenUrlError(null);
     try {
@@ -347,6 +357,16 @@ export function JobDetailPanel({
   const companyMetaParts = [stored.company_size, stored.financing_stage, stored.industry].filter(
     (v): v is string => Boolean(v && v.trim()),
   );
+  const uniqueSkills = Array.from(new Set(job.skills.map((s) => s.trim()).filter(Boolean)));
+  const uniqueBenefits = Array.from(new Set(stored.benefits.map((b) => b.trim()).filter(Boolean)));
+  const hrDisplayText = (() => {
+    const name = stored.hr_name?.trim() || "";
+    const active = stored.hr_active?.trim() || "";
+    if (!name && !active) return "";
+    if (!name) return `招聘负责人（${active}）`;
+    if (!active || name.includes(active)) return name;
+    return `${name}（${active}）`;
+  })();
 
   return (
     <section className="job-detail-panel" aria-label="职位详情与 AI 分析">
@@ -444,22 +464,19 @@ export function JobDetailPanel({
           </div>
         </div>
 
-        {(stored.hr_name || stored.hr_active) && (
+        {hrDisplayText && (
           <div className="config-meta" style={{ marginTop: "0.75rem" }}>
-            <span>
-              HR 信息：{stored.hr_name || "招聘负责人"}
-              {stored.hr_active ? `（${stored.hr_active}）` : ""}
-            </span>
+            <span>HR 信息：{hrDisplayText}</span>
           </div>
         )}
 
-        {job.skills.length > 0 && (
+        {uniqueSkills.length > 0 && (
           <div style={{ marginTop: "0.85rem" }}>
             <div className="muted" style={{ fontSize: "0.82rem", marginBottom: "0.35rem" }}>
               技能要求（蓝色为简历已命中）：
             </div>
             <div className="badges">
-              {job.skills.map((skill) => {
+              {uniqueSkills.map((skill) => {
                 const hit = matchedSet.has(skill.trim().toLowerCase());
                 return (
                   <span
@@ -475,13 +492,13 @@ export function JobDetailPanel({
           </div>
         )}
 
-        {stored.benefits.length > 0 && (
+        {uniqueBenefits.length > 0 && (
           <div style={{ marginTop: "0.75rem" }}>
             <div className="muted" style={{ fontSize: "0.82rem", marginBottom: "0.35rem" }}>
               福利标签：
             </div>
             <div className="badges">
-              {stored.benefits.map((b) => (
+              {uniqueBenefits.map((b) => (
                 <span key={b} className="badge status-ok">
                   {b}
                 </span>
@@ -504,17 +521,33 @@ export function JobDetailPanel({
           }}
         >
           <span className="muted" style={{ fontSize: "0.83rem" }}>
-            合规说明：JobFinder 不在应用内代替投递或代发消息，需由你本人前往原平台沟通或投递。
+            合规说明：将在 JobFinder 内置浏览器（保留已登录状态）中打开原职位页，移动端自动唤起原平台
+            App；所有沟通与投递均由你本人操作。
           </span>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!hasExternalUrl}
-            title={hasExternalUrl ? job.url : "该手动导入职位未附带原平台链接"}
-            onClick={handleOpenExternal}
-          >
-            去原平台沟通 / 投递 ↗
-          </button>
+          <div style={{ display: "inline-flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!hasExternalUrl}
+              title={
+                hasExternalUrl
+                  ? `在 JobFinder 内置浏览器（或移动端原平台 App）中打开：${job.url}`
+                  : "该手动导入职位未附带原平台链接"
+              }
+              onClick={handleOpenInPlatform}
+            >
+              去原平台沟通 / 投递
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={!hasExternalUrl}
+              title={hasExternalUrl ? `在系统默认浏览器中打开：${job.url}` : "未附带原平台链接"}
+              onClick={handleOpenExternal}
+            >
+              系统浏览器打开 ↗
+            </button>
+          </div>
         </div>
         {openUrlError && (
           <p className="inline-err" role="alert" style={{ marginTop: "0.5rem" }}>

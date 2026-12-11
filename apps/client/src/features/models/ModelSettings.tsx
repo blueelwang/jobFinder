@@ -104,7 +104,7 @@ export function ModelSettings({
       {configs.length === 0 ? (
         <div className="card empty-state">
           <h3>还没有配置任何 AI 模型</h3>
-          <p className="muted">配置好模型后即可使用简历诊断、岗位匹配分析、能力标签和能力测验。</p>
+          <p className="muted">配置好模型后即可使用简历诊断、岗位匹配分析、能力画像和能力测验。</p>
           <button type="button" className="btn btn-primary" onClick={onAddNew}>
             立即配置（约 3 分钟）
           </button>

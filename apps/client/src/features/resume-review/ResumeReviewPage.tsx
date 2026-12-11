@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  listenResumeReviewProgress,
   normalizeAppError,
   resumeReview,
   resumeReviewHistory,
   type AppErrorPayload,
+  type ResumeReviewProgress,
   type ResumeReviewResponse,
 } from "../../lib/api";
 import { toFriendlyAiError } from "../../lib/ai-errors";
@@ -68,6 +70,46 @@ function formatTime(ts: number): string {
   }
 }
 
+const REVIEW_STAGE_STEPS: {
+  key: "preparing" | "checking_cache" | "calling_ai" | "saving";
+  label: string;
+}[] = [
+  { key: "preparing", label: "1. 准备简历" },
+  { key: "checking_cache", label: "2. 检查缓存" },
+  { key: "calling_ai", label: "3. AI 深度诊断" },
+  { key: "saving", label: "4. 生成报告" },
+];
+
+function reviewStageIndex(stage: ResumeReviewProgress["stage"]): number {
+  switch (stage) {
+    case "preparing":
+      return 0;
+    case "checking_cache":
+      return 1;
+    case "calling_ai":
+      return 2;
+    case "saving":
+      return 3;
+    case "done":
+      return 4;
+    default:
+      return -1;
+  }
+}
+
+function getReviewWaitSubHint(elapsedSec: number): string {
+  if (elapsedSec < 6) {
+    return "正在从内容完整度、经历相关性、成果量化等 5 个维度分析你的简历...";
+  }
+  if (elapsedSec < 15) {
+    return "正在定位缺少数据支撑的经历与可提升的技术表达...";
+  }
+  if (elapsedSec < 30) {
+    return "正在逐条生成可复制的「原句 → 建议改写」优化方案...";
+  }
+  return "模型仍在深度思考中（长简历或推理模型耗时稍长，请稍候，超时会自动提示）...";
+}
+
 export function ResumeReviewPage({ onGoProfile, onOpenModelSettings }: ResumeReviewPageProps) {
   const [targetRole, setTargetRole] = useState<string>("");
   const [forceRefresh, setForceRefresh] = useState<boolean>(false);
@@ -76,6 +118,8 @@ export function ResumeReviewPage({ onGoProfile, onOpenModelSettings }: ResumeRev
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState<boolean>(true);
   const [running, setRunning] = useState<boolean>(false);
+  const [reviewProgress, setReviewProgress] = useState<ResumeReviewProgress | null>(null);
+  const [reviewElapsedSec, setReviewElapsedSec] = useState<number>(0);
   const [error, setError] = useState<AppErrorPayload | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
 
@@ -101,10 +145,49 @@ export function ResumeReviewPage({ onGoProfile, onOpenModelSettings }: ResumeRev
     void loadHistory();
   }, [loadHistory]);
 
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenResumeReviewProgress((progress) => {
+      if (active) {
+        setReviewProgress(progress);
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!running) {
+      setReviewElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setReviewElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
   const handleRunReview = async () => {
     setRunning(true);
     setError(null);
     setCopiedIdx(null);
+    setReviewProgress({
+      stage: "preparing",
+      percent: 12,
+      message: "正在加载本地简历与目标岗位，准备启动 AI 诊断...",
+    });
     try {
       const response = await resumeReview({
         target_role: targetRole.trim() || undefined,
@@ -119,6 +202,7 @@ export function ResumeReviewPage({ onGoProfile, onOpenModelSettings }: ResumeRev
       setError(normalizeAppError(err));
     } finally {
       setRunning(false);
+      setReviewProgress(null);
     }
   };
 
@@ -137,6 +221,12 @@ export function ResumeReviewPage({ onGoProfile, onOpenModelSettings }: ResumeRev
   };
 
   const activeReport = history.find((item) => item.record_id === selectedId) ?? history[0] ?? null;
+
+  const displayedReviewPercent = reviewProgress
+    ? reviewProgress.stage === "calling_ai"
+      ? Math.min(88, Math.max(reviewProgress.percent, 50 + Math.floor(reviewElapsedSec * 1.4)))
+      : reviewProgress.percent
+    : 0;
 
   const renderErrorCard = (err: AppErrorPayload) => {
     if (err.code === "profile.no_resume") {
@@ -258,6 +348,78 @@ export function ResumeReviewPage({ onGoProfile, onOpenModelSettings }: ResumeRev
           />
           <span>强制重新分析（忽略缓存）</span>
         </label>
+
+        {running && reviewProgress && (
+          <div
+            className="card"
+            role="status"
+            aria-live="polite"
+            style={{
+              marginTop: "0.9rem",
+              padding: "0.9rem 1rem",
+              background: "var(--surface-subtle)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "0.75rem",
+                marginBottom: "0.45rem",
+              }}
+            >
+              <strong style={{ fontSize: "0.92rem" }}>{reviewProgress.message}</strong>
+              <span className="muted" style={{ fontSize: "0.84rem", whiteSpace: "nowrap" }}>
+                {displayedReviewPercent}% · 已用 {reviewElapsedSec} 秒
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="AI 简历诊断进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={displayedReviewPercent}
+              style={{
+                height: "8px",
+                borderRadius: "999px",
+                background: "var(--border)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${Math.min(100, Math.max(5, displayedReviewPercent))}%`,
+                  background: "var(--accent)",
+                  transition: "width 300ms ease",
+                }}
+              />
+            </div>
+            {reviewProgress.stage === "calling_ai" && (
+              <p className="muted" style={{ margin: "0.5rem 0 0", fontSize: "0.84rem" }}>
+                {getReviewWaitSubHint(reviewElapsedSec)}
+              </p>
+            )}
+            <div className="badges" style={{ marginTop: "0.6rem" }}>
+              {REVIEW_STAGE_STEPS.map((step, idx) => {
+                const currentIdx = reviewStageIndex(reviewProgress.stage);
+                const isDone = currentIdx > idx;
+                const isActive = currentIdx === idx;
+                return (
+                  <span
+                    key={step.key}
+                    className={`badge ${isDone ? "status-ok" : isActive ? "badge-accent" : ""}`}
+                  >
+                    {isDone ? "✓ " : isActive ? "● " : ""}
+                    {step.label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {error && renderErrorCard(error)}

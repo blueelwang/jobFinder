@@ -29,7 +29,8 @@ pub use ai_service::{
 pub use error::{AppErrorDetail, AppErrorPayload};
 pub use intelligence_service::{
     IntelligenceService, JobAnalyzeInput, JobAnalyzeProgress, JobInsightResponse,
-    QuizGenerateInput, QuizSubmitInput, ResumeReviewInput, ResumeReviewResponse, SkillMapInput,
+    QuizGenerateInput, QuizSubmitInput, ResumeReviewInput, ResumeReviewProgress,
+    ResumeReviewResponse, SkillMapInput, SkillMapProgress,
 };
 pub use job_service::{
     JobListFilter, JobMarkInput, JobSearchInput, JobSearchResponse, JobService, ManualJobInput,
@@ -295,6 +296,10 @@ impl AppFacade {
         self.jobs.set_mark(input)
     }
 
+    pub async fn job_open_in_platform(&self, job_id: &str) -> Result<(), AppErrorPayload> {
+        self.jobs.open_job_page(job_id).await
+    }
+
     // ---------- resume-review & job-insight ----------
 
     pub async fn resume_review(
@@ -302,6 +307,16 @@ impl AppFacade {
         input: ResumeReviewInput,
     ) -> Result<ResumeReviewResponse, AppErrorPayload> {
         self.intel.review_resume(input).await
+    }
+
+    pub async fn resume_review_with_progress(
+        &self,
+        input: ResumeReviewInput,
+        on_progress: impl Fn(ResumeReviewProgress) + Send + Sync,
+    ) -> Result<ResumeReviewResponse, AppErrorPayload> {
+        self.intel
+            .review_resume_with_progress(input, on_progress)
+            .await
     }
 
     pub fn resume_review_history(&self) -> Result<Vec<ResumeReviewResponse>, AppErrorPayload> {
@@ -339,6 +354,16 @@ impl AppFacade {
         input: SkillMapInput,
     ) -> Result<SkillMapReport, AppErrorPayload> {
         self.intel.generate_skill_map(input).await
+    }
+
+    pub async fn skill_map_generate_with_progress(
+        &self,
+        input: SkillMapInput,
+        on_progress: impl Fn(SkillMapProgress) + Send + Sync,
+    ) -> Result<SkillMapReport, AppErrorPayload> {
+        self.intel
+            .generate_skill_map_with_progress(input, on_progress)
+            .await
     }
 
     pub fn skill_map_list(&self) -> Result<Vec<SkillMapReport>, AppErrorPayload> {
@@ -1063,5 +1088,56 @@ mod tests {
             parsed.educations[0].degree,
             jf_core::domain::Education::Bachelor
         );
+    }
+
+    #[test]
+    fn feature_payloads_deserialize_tolerant_llm_json() {
+        let skill_json = r#"{
+            "name": "Rust",
+            "category": "language",
+            "frequency_percent": 66.7,
+            "required_percent": "50%",
+            "aliases": null,
+            "source_job_titles": null,
+            "user_has": "true"
+        }"#;
+        let tag: jf_core::features::SkillTagItem =
+            serde_json::from_str(skill_json).expect("tolerant skill tag");
+        assert_eq!(tag.frequency_percent, 67);
+        assert_eq!(tag.required_percent, 50);
+        assert!(tag.user_has);
+        assert!(tag.aliases.is_empty());
+
+        let review_json = r#"{
+            "overall_score": 82.4,
+            "target_role": null,
+            "role_match_score": "88%",
+            "summary": "整体不错",
+            "dimensions": [{"dimension": "内容完整度", "score": 0.85, "comment": null}],
+            "strengths": null,
+            "suggestions": [{"section": "项目", "issue": "缺指标", "original": null, "suggested": "补充指标", "priority": "high"}]
+        }"#;
+        let review: jf_core::features::ResumeReviewResult =
+            serde_json::from_str(review_json).expect("tolerant resume review");
+        assert_eq!(review.overall_score, 82);
+        assert_eq!(review.role_match_score, 88);
+        assert_eq!(review.dimensions[0].score, 85);
+        assert_eq!(review.suggestions[0].original, "");
+
+        let insight_json = r#"{
+            "overall_score": "79.5",
+            "verdict": "worth_trying",
+            "verdict_summary": "值得尝试",
+            "matched_requirements": null,
+            "missing_skills": null,
+            "company_attractiveness": {"summary": "稳定", "highlights": null, "risks": null, "salary_competitiveness": null, "disclaimer": null},
+            "career_outlook": null,
+            "action_suggestions": null,
+            "greeting_draft": null
+        }"#;
+        let insight: jf_core::features::JobInsightResult =
+            serde_json::from_str(insight_json).expect("tolerant job insight");
+        assert_eq!(insight.overall_score, 80);
+        assert_eq!(insight.verdict, "worth_trying");
     }
 }

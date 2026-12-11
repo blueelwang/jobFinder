@@ -11,7 +11,7 @@ export function WelcomeGuide({ onStartWizard, onSkip }: WelcomeGuideProps) {
       <p className="vision">帮助人们更快找到更好的工作</p>
       <p className="muted">
         JobFinder 是一款开源免费、纯本地运行的求职助手。只需填入你自己的 AI 服务商 API Key
-        ，即可使用简历诊断、岗位匹配分析、能力标签和能力测验。
+        ，即可使用简历诊断、岗位匹配分析、能力画像和能力测验。
       </p>
 
       <div className="welcome-highlights">

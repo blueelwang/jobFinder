@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
 const LOGIN_WINDOW_LABEL: &str = "source-login";
+const BROWSE_WINDOW_LABEL: &str = "source-browse";
 const EXTRACT_WINDOW_LABEL: &str = "source-extract";
 const TITLE_PREFIX: &str = "__JF_EXTRACT__:";
 /// 每片字符数（远小于 macOS WKWebView 对 document.title 约 1024 字符的上限）。
@@ -144,6 +145,59 @@ impl BrowserPort for TauriBrowserPort {
             .map_err(|e| SourceError::Browser(format!("failed to open login window: {e}")))?;
 
         Ok(())
+    }
+
+    async fn open_job_page(&self, url: &str, title: Option<&str>) -> Result<(), SourceError> {
+        let parsed =
+            Url::parse(url).map_err(|e| SourceError::Browser(format!("invalid job url: {e}")))?;
+        if parsed.scheme() != "https" {
+            return Err(SourceError::Browser(
+                "only https job URLs can be opened".into(),
+            ));
+        }
+
+        // 移动端（Android / iOS）：交由系统 App Link / Intent 调起招聘平台原生 App
+        // （例如 BOSS 直聘 / 中华英才网 App，未安装时自动回退至系统浏览器）。
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            use tauri_plugin_opener::OpenerExt;
+            let _ = title;
+            self.app
+                .opener()
+                .open_url(parsed.as_str(), None::<&str>)
+                .map_err(|e| SourceError::Browser(format!("failed to launch platform app: {e}")))?;
+            return Ok(());
+        }
+
+        // 桌面端（macOS / Windows / Linux）：在 JobFinder 内置浏览器窗口打开，
+        // 与「登录账号」共享 WebView 会话 Cookie，无需在外部浏览器重复登录，且零 Tauri IPC 权限。
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let win_title = title
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("原平台职位页 — JobFinder 内置浏览器");
+
+            if let Some(existing) = self.app.get_webview_window(BROWSE_WINDOW_LABEL) {
+                let _ = existing.set_title(win_title);
+                existing
+                    .navigate(parsed)
+                    .map_err(|e| SourceError::Browser(format!("navigate job page failed: {e}")))?;
+                let _ = existing.unminimize();
+                let _ = existing.show();
+                let _ = existing.set_focus();
+                return Ok(());
+            }
+
+            WebviewWindowBuilder::new(&self.app, BROWSE_WINDOW_LABEL, WebviewUrl::External(parsed))
+                .title(win_title)
+                .inner_size(1220.0, 820.0)
+                .visible(true)
+                .build()
+                .map_err(|e| SourceError::Browser(format!("failed to open job browser: {e}")))?;
+
+            Ok(())
+        }
     }
 
     async fn load_and_extract(&self, url: &str, script: &str) -> Result<String, SourceError> {

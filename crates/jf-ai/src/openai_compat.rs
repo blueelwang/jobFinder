@@ -186,6 +186,7 @@ impl AiProvider for OpenAiCompatProvider {
             ));
         }
 
+        let truncated = choice.finish_reason.as_deref() == Some("length");
         let content = choice.message.and_then(|m| m.content).unwrap_or_default();
 
         Ok(ChatResponse {
@@ -199,6 +200,7 @@ impl AiProvider for OpenAiCompatProvider {
                 prompt_tokens: u.prompt_tokens,
                 completion_tokens: u.completion_tokens,
             }),
+            truncated,
         })
     }
 

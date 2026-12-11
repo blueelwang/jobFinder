@@ -909,10 +909,10 @@ export function JobsPage({ onOpenModelSettings, onGoProfile }: JobsPageProps) {
               type="search"
               className="text-input"
               aria-label="本地关键词过滤"
-              placeholder="本地过滤职位 / 公司 / 技能..."
+              placeholder="过滤职位 / 公司 / 技能..."
               value={filterKeyword}
               onChange={(e) => setFilterKeyword(e.target.value)}
-              style={{ width: "210px", padding: "0.38rem 0.65rem", fontSize: "0.85rem" }}
+              style={{ width: "240px", padding: "0.38rem 0.65rem", fontSize: "0.85rem" }}
             />
 
             <select

@@ -58,6 +58,16 @@ describe("toFriendlyAiError", () => {
     const res = toFriendlyAiError({ code: "ai.timeout", message: "timeout" }, deepseek);
     expect(res.action).toBe("retry");
   });
+
+  it("maps invalid response to structured format hint instead of connection test error", () => {
+    const res = toFriendlyAiError({
+      code: "ai.invalid_response",
+      message: "structured json parse failed after retry: expected `,` or `]` at line 1 column 8839",
+    });
+    expect(res.title).toBe("AI 返回结果格式异常");
+    expect(res.title).not.toContain("连接测试");
+    expect(res.action).toBe("retry");
+  });
 });
 
 describe("key hints", () => {

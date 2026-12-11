@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SkillMapPage } from "./SkillMapPage";
 import { SkillQuizPage } from "../skill-quiz/SkillQuizPage";
 import * as api from "../../lib/api";
@@ -10,6 +10,7 @@ vi.mock("../../lib/api", async () => {
     ...actual,
     skillMapList: vi.fn(),
     skillMapGenerate: vi.fn(),
+    listenSkillMapProgress: vi.fn().mockResolvedValue(() => {}),
     quizList: vi.fn(),
     quizAttempts: vi.fn(),
     quizGenerate: vi.fn(),
@@ -171,6 +172,11 @@ const SAMPLE_ATTEMPT: api.QuizAttemptReport = {
 describe("SkillMapPage and SkillQuizPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.listenSkillMapProgress).mockResolvedValue(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
   });
 
   it("SkillMapPage generates report, renders grouped skill tags and filtered requirements, and starts quiz for missing skills", async () => {
@@ -230,6 +236,67 @@ describe("SkillMapPage and SkillQuizPage", () => {
     // 针对欠缺技能生成测验
     fireEvent.click(screen.getByRole("button", { name: /针对欠缺技能生成测验/ }));
     expect(onStartQuizWithSkills).toHaveBeenCalledWith(["Kubernetes"]);
+  });
+
+  it("SkillMapPage renders live progress bar while generating skill map", async () => {
+    vi.mocked(api.skillMapList).mockResolvedValue([]);
+    const progressRef: { current: ((p: api.SkillMapProgress) => void) | null } = {
+      current: null,
+    };
+    vi.mocked(api.listenSkillMapProgress).mockImplementation(async (handler) => {
+      progressRef.current = handler;
+      return () => {};
+    });
+
+    let resolveGenerate!: (val: api.SkillMapReport) => void;
+    vi.mocked(api.skillMapGenerate).mockImplementation(
+      () =>
+        new Promise<api.SkillMapReport>((resolve) => {
+          resolveGenerate = resolve;
+        }),
+    );
+
+    render(<SkillMapPage />);
+
+    await waitFor(() => {
+      expect(api.skillMapList).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.change(screen.getByLabelText("职位关键词 / 职位名"), {
+      target: { value: "Rust 后端" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "生成能力画像" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("progressbar", { name: "能力画像生成进度" })).toBeInTheDocument();
+    });
+
+    act(() => {
+      progressRef.current?.({
+        stage: "calling_ai",
+        percent: 50,
+        message: "正在调用 AI 模型（deepseek-chat）归纳核心能力标签与过滤不合理要求...",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/正在调用 AI 模型（deepseek-chat）/)).toBeInTheDocument();
+      expect(screen.getByRole("progressbar", { name: "能力画像生成进度" })).toHaveAttribute(
+        "aria-valuenow",
+        "50",
+      );
+    });
+
+    act(() => {
+      resolveGenerate(SAMPLE_SKILL_MAP);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(SAMPLE_SKILL_MAP.summary)).toBeInTheDocument();
+      expect(
+        screen.queryByRole("progressbar", { name: "能力画像生成进度" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("SkillQuizPage generates quiz, answers single choice and short answer, flags invalid question, submits and renders report", async () => {

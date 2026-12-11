@@ -70,6 +70,12 @@ export function App() {
     };
   }, [loadData]);
 
+  useEffect(() => {
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo(0, 0);
+    }
+  }, [tab]);
+
   const openModelSettings = () => {
     setTab("models");
     setEditingConfig(null);
@@ -103,7 +109,7 @@ export function App() {
           <h2>开发预览模式</h2>
           <p className="muted">
             当前在浏览器中运行，未连接到 Tauri 壳层。请使用 <code>pnpm dev</code>{" "}
-            启动桌面客户端以体验完整功能（职位列表、AI 匹配分析、简历诊断、能力标签与能力测验）。
+            启动桌面客户端以体验完整功能（职位列表、AI 匹配分析、简历诊断、能力画像与能力测验）。
           </p>
         </section>
       </main>
@@ -144,7 +150,7 @@ export function App() {
             className={`nav-item ${tab === "skill-map" ? "active" : ""}`}
             onClick={() => setTab("skill-map")}
           >
-            🏷️ 能力标签
+            🏷️ 能力画像
           </button>
           <button
             type="button"

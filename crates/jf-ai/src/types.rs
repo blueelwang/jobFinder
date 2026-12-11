@@ -71,6 +71,8 @@ pub struct ChatResponse {
     pub content: String,
     pub model: String,
     pub usage: Option<Usage>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

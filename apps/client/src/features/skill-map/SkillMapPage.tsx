@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  listenSkillMapProgress,
   normalizeAppError,
   openExternalUrl,
   skillMapGenerate,
   skillMapList,
   type AppErrorPayload,
   type FilteredRequirement,
+  type SkillMapProgress,
   type SkillMapReport,
   type SkillTagItem,
 } from "../../lib/api";
@@ -101,6 +103,46 @@ function renderReasonBadge(item: FilteredRequirement) {
   return <span className={`badge ${meta.badgeClass}`}>{meta.label}</span>;
 }
 
+const SKILL_MAP_STAGE_STEPS: {
+  key: "preparing" | "sampling" | "calling_ai" | "saving";
+  label: string;
+}[] = [
+  { key: "preparing", label: "1. 检索本地 JD" },
+  { key: "sampling", label: "2. 聚合样本与简历" },
+  { key: "calling_ai", label: "3. AI 提炼画像" },
+  { key: "saving", label: "4. 生成报告" },
+];
+
+function skillMapStageIndex(stage: SkillMapProgress["stage"]): number {
+  switch (stage) {
+    case "preparing":
+      return 0;
+    case "sampling":
+      return 1;
+    case "calling_ai":
+      return 2;
+    case "saving":
+      return 3;
+    case "done":
+      return 4;
+    default:
+      return -1;
+  }
+}
+
+function getSkillMapWaitSubHint(elapsedSec: number): string {
+  if (elapsedSec < 6) {
+    return "正在归类并归一化同类技术名称（如 K8s → Kubernetes）...";
+  }
+  if (elapsedSec < 15) {
+    return "正在统计核心技能出现频率、硬性要求占比并对照你的简历...";
+  }
+  if (elapsedSec < 30) {
+    return "正在识别并剔除低频离群、技术栈堆砌与不合理要求...";
+  }
+  return "模型仍在深度分析中（样本较多或推理模型耗时稍长，请稍候，超时会自动提示）...";
+}
+
 export function SkillMapPage({ onOpenModelSettings, onStartQuizWithSkills }: SkillMapPageProps) {
   const [keyword, setKeyword] = useState("");
   const [city, setCity] = useState("");
@@ -110,6 +152,8 @@ export function SkillMapPage({ onOpenModelSettings, onStartQuizWithSkills }: Ski
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [progress, setProgress] = useState<SkillMapProgress | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<AppErrorPayload | null>(null);
 
   useEffect(() => {
@@ -136,6 +180,40 @@ export function SkillMapPage({ onOpenModelSettings, onStartQuizWithSkills }: Ski
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenSkillMapProgress((next) => {
+      if (active) {
+        setProgress(next);
+      }
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!generating) {
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [generating]);
 
   const activeReport = useMemo(
     () => reports.find((item) => item.id === selectedId) ?? reports[0] ?? null,
@@ -167,6 +245,11 @@ export function SkillMapPage({ onOpenModelSettings, onStartQuizWithSkills }: Ski
 
     setGenerating(true);
     setError(null);
+    setProgress({
+      stage: "preparing",
+      percent: 12,
+      message: `正在检索本地「${trimmedKeyword}」相关岗位 JD 与简历技能...`,
+    });
     try {
       const extraJds = parseExtraJds(extraJdsText);
       const report = await skillMapGenerate({
@@ -180,6 +263,7 @@ export function SkillMapPage({ onOpenModelSettings, onStartQuizWithSkills }: Ski
       setError(normalizeAppError(err));
     } finally {
       setGenerating(false);
+      setProgress(null);
     }
   };
 
@@ -214,11 +298,17 @@ export function SkillMapPage({ onOpenModelSettings, onStartQuizWithSkills }: Ski
     );
   };
 
+  const displayedPercent = progress
+    ? progress.stage === "calling_ai"
+      ? Math.min(88, Math.max(progress.percent, 50 + Math.floor(elapsedSec * 1.4)))
+      : progress.percent
+    : 0;
+
   return (
-    <section className="skill-map-page" aria-label="能力标签">
+    <section className="skill-map-page" aria-label="能力画像">
       <header className="page-header">
         <div>
-          <h2>岗位能力标签画像</h2>
+          <h2>岗位能力画像</h2>
           <p className="muted">
             聚合同类岗位真实 JD，归一化技术标签并自动剔除离群、堆砌与涉嫌歧视的不合理要求
           </p>
@@ -286,6 +376,78 @@ export function SkillMapPage({ onOpenModelSettings, onStartQuizWithSkills }: Ski
             />
           </div>
         </details>
+
+        {generating && progress && (
+          <div
+            className="card"
+            role="status"
+            aria-live="polite"
+            style={{
+              marginTop: "0.9rem",
+              padding: "0.9rem 1rem",
+              background: "var(--surface-subtle)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "0.75rem",
+                marginBottom: "0.45rem",
+              }}
+            >
+              <strong style={{ fontSize: "0.92rem" }}>{progress.message}</strong>
+              <span className="muted" style={{ fontSize: "0.84rem", whiteSpace: "nowrap" }}>
+                {displayedPercent}% · 已用 {elapsedSec} 秒
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="能力画像生成进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={displayedPercent}
+              style={{
+                height: "8px",
+                borderRadius: "999px",
+                background: "var(--border)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${Math.min(100, Math.max(5, displayedPercent))}%`,
+                  background: "var(--accent)",
+                  transition: "width 300ms ease",
+                }}
+              />
+            </div>
+            {progress.stage === "calling_ai" && (
+              <p className="muted" style={{ margin: "0.5rem 0 0", fontSize: "0.84rem" }}>
+                {getSkillMapWaitSubHint(elapsedSec)}
+              </p>
+            )}
+            <div className="badges" style={{ marginTop: "0.6rem" }}>
+              {SKILL_MAP_STAGE_STEPS.map((step, idx) => {
+                const currentIdx = skillMapStageIndex(progress.stage);
+                const isDone = currentIdx > idx;
+                const isActive = currentIdx === idx;
+                return (
+                  <span
+                    key={step.key}
+                    className={`badge ${isDone ? "status-ok" : isActive ? "badge-accent" : ""}`}
+                  >
+                    {isDone ? "✓ " : isActive ? "● " : ""}
+                    {step.label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </form>
 
       {renderError()}

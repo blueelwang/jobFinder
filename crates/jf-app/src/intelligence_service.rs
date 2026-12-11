@@ -17,7 +17,7 @@ use jf_core::features::{
     AnalysisRecord, AnalysisRepository, FilteredRequirement, GradedQuestion, ImprovementStep,
     JobInsightResult, JobRepository, QuestionType, QuizAttemptReport, QuizQuestion, QuizRecord,
     QuizRepository, ResumeReviewResult, SkillMapReport, SkillMapRepository, SkillMastery,
-    SkillTagItem, UserAnswer, grade_objective_question,
+    SkillTagItem, UserAnswer, de_null_default, de_percent_u8, grade_objective_question,
 };
 use jf_core::profile::ProfileRepository;
 use jf_resume::redact_pii;
@@ -46,7 +46,47 @@ pub struct ResumeReviewResponse {
     pub created_at: i64,
 }
 
+const RESUME_REVIEW_TIMEOUT: Duration = Duration::from_secs(75);
 const JOB_ANALYZE_TIMEOUT: Duration = Duration::from_secs(75);
+const SKILL_MAP_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// 实时推送给前端的岗位能力画像生成进度。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillMapProgress {
+    /// `"preparing"` | `"sampling"` | `"calling_ai"` | `"saving"` | `"done"` | `"error"`
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
+}
+
+impl SkillMapProgress {
+    pub fn new(stage: impl Into<String>, percent: u8, message: impl Into<String>) -> Self {
+        Self {
+            stage: stage.into(),
+            percent: percent.min(100),
+            message: message.into(),
+        }
+    }
+}
+
+/// 实时推送给前端的 AI 简历诊断进度。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResumeReviewProgress {
+    /// `"preparing"` | `"checking_cache"` | `"calling_ai"` | `"saving"` | `"done"` | `"error"`
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
+}
+
+impl ResumeReviewProgress {
+    pub fn new(stage: impl Into<String>, percent: u8, message: impl Into<String>) -> Self {
+        Self {
+            stage: stage.into(),
+            percent: percent.min(100),
+            message: message.into(),
+        }
+    }
+}
 
 /// 实时推送给前端的职位 AI 匹配度分析进度。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,34 +157,41 @@ pub struct QuizSubmitInput {
 
 #[derive(Deserialize)]
 struct SkillMapAiPayload {
+    #[serde(default, deserialize_with = "de_null_default")]
     summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     tags: Vec<SkillTagItem>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     filtered_out: Vec<FilteredRequirement>,
 }
 
 #[derive(Deserialize)]
 struct QuizGenerateAiPayload {
+    #[serde(default, deserialize_with = "de_null_default")]
     title: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     questions: Vec<QuizQuestion>,
 }
 
 #[derive(Deserialize)]
 struct ShortAnswerGradeItem {
+    #[serde(default, deserialize_with = "de_null_default")]
     question_id: String,
+    #[serde(default, deserialize_with = "de_percent_u8")]
     score: u8,
+    #[serde(default, deserialize_with = "de_null_default")]
     feedback: String,
 }
 
 #[derive(Deserialize)]
 struct QuizGradeAiPayload {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     short_answer_grades: Vec<ShortAnswerGradeItem>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     skill_mastery: Vec<SkillMastery>,
+    #[serde(default, deserialize_with = "de_null_default")]
     summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     improvement_plan: Vec<ImprovementStep>,
 }
 
@@ -182,6 +229,20 @@ impl IntelligenceService {
         &self,
         input: ResumeReviewInput,
     ) -> Result<ResumeReviewResponse, AppErrorPayload> {
+        self.review_resume_with_progress(input, |_| {}).await
+    }
+
+    pub async fn review_resume_with_progress(
+        &self,
+        input: ResumeReviewInput,
+        on_progress: impl Fn(ResumeReviewProgress) + Send + Sync,
+    ) -> Result<ResumeReviewResponse, AppErrorPayload> {
+        on_progress(ResumeReviewProgress::new(
+            "preparing",
+            15,
+            "正在加载本地简历并执行敏感信息脱敏...",
+        ));
+
         let profile = self.profile_repo.get_default()?;
         let resume = profile.current_resume.ok_or_else(|| {
             AppErrorPayload::new("profile.no_resume", "请先在「简历档案」导入你的简历")
@@ -228,12 +289,27 @@ impl IntelligenceService {
             &job_context,
         ]);
 
+        on_progress(ResumeReviewProgress::new(
+            "checking_cache",
+            30,
+            if input.force_refresh {
+                "已开启强制重新分析，准备请求 AI 模型..."
+            } else {
+                "正在检查是否已有同简历同目标岗位的本地缓存..."
+            },
+        ));
+
         if !input.force_refresh
             && let Some(cached) = self
                 .analysis_repo
                 .find_by_hash("resume_review", &input_hash)?
             && let Ok(parsed) = serde_json::from_str::<ResumeReviewResult>(&cached.result_json)
         {
+            on_progress(ResumeReviewProgress::new(
+                "done",
+                100,
+                "已命中本地缓存报告！",
+            ));
             return Ok(ResumeReviewResponse {
                 record_id: cached.id,
                 result: parsed,
@@ -243,6 +319,15 @@ impl IntelligenceService {
             });
         }
 
+        on_progress(ResumeReviewProgress::new(
+            "calling_ai",
+            50,
+            format!(
+                "正在调用 AI 模型（{model_id}）从 5 个维度深度诊断简历（通常需 10~30 秒，最长等待 {} 秒）...",
+                RESUME_REVIEW_TIMEOUT.as_secs()
+            ),
+        ));
+
         let req = ChatRequest {
             model: model_id.clone(),
             messages: vec![
@@ -251,14 +336,41 @@ impl IntelligenceService {
                     "目标岗位方向：{target_role}{job_context}\n\n求职者简历正文：\n{resume_text}"
                 )),
             ],
-            max_tokens: Some(3072),
+            max_tokens: None,
             temperature: Some(0.2),
             json_mode: true,
         };
 
-        let (result, used_model) = chat_json::<ResumeReviewResult>(provider.as_ref(), req)
-            .await
-            .map_err(|e| AppErrorPayload::from_ai(&e, Some(&provider_info)))?;
+        let (result, used_model) = match tokio::time::timeout(
+            RESUME_REVIEW_TIMEOUT,
+            chat_json::<ResumeReviewResult>(provider.as_ref(), req),
+        )
+        .await
+        {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(e)) => {
+                let err = AppErrorPayload::from_ai(&e, Some(&provider_info));
+                on_progress(ResumeReviewProgress::new("error", 100, err.message.clone()));
+                return Err(err);
+            }
+            Err(_) => {
+                let err = AppErrorPayload::new(
+                    "ai.timeout",
+                    format!(
+                        "AI 简历诊断超过 {} 秒超时（当前模型响应较慢或为推理模型），请重试或换用更快的模型。",
+                        RESUME_REVIEW_TIMEOUT.as_secs()
+                    ),
+                );
+                on_progress(ResumeReviewProgress::new("error", 100, err.message.clone()));
+                return Err(err);
+            }
+        };
+
+        on_progress(ResumeReviewProgress::new(
+            "saving",
+            90,
+            "AI 诊断完成，正在保存报告...",
+        ));
 
         let now = now_unix();
         let record_id = Uuid::new_v4().to_string();
@@ -276,6 +388,12 @@ impl IntelligenceService {
             result_json,
             created_at: now,
         })?;
+
+        on_progress(ResumeReviewProgress::new(
+            "done",
+            100,
+            "简历诊断报告已生成！",
+        ));
 
         Ok(ResumeReviewResponse {
             record_id,
@@ -412,7 +530,7 @@ impl IntelligenceService {
                     "=== 目标职位信息 ===\n{job_summary}\n\n=== 求职者简历 ===\n{resume_text}"
                 )),
             ],
-            max_tokens: Some(3072),
+            max_tokens: None,
             temperature: Some(0.2),
             json_mode: true,
         };
@@ -521,6 +639,14 @@ impl IntelligenceService {
         &self,
         input: SkillMapInput,
     ) -> Result<SkillMapReport, AppErrorPayload> {
+        self.generate_skill_map_with_progress(input, |_| {}).await
+    }
+
+    pub async fn generate_skill_map_with_progress(
+        &self,
+        input: SkillMapInput,
+        on_progress: impl Fn(SkillMapProgress) + Send + Sync,
+    ) -> Result<SkillMapReport, AppErrorPayload> {
         let keyword = input.keyword.trim();
         if keyword.is_empty() {
             return Err(AppErrorPayload::new(
@@ -528,6 +654,12 @@ impl IntelligenceService {
                 "请输入目标职位关键词",
             ));
         }
+
+        on_progress(SkillMapProgress::new(
+            "preparing",
+            15,
+            format!("正在检索本地「{keyword}」相关岗位 JD 与简历技能..."),
+        ));
 
         let kw_lower = keyword.to_lowercase();
         let city = input
@@ -538,7 +670,7 @@ impl IntelligenceService {
             .map(ToOwned::to_owned);
 
         let cached_jobs = self.job_repo.list(None, 200)?;
-        let mut jd_samples: Vec<String> = cached_jobs
+        let mut matched_jobs: Vec<_> = cached_jobs
             .into_iter()
             .filter(|item| {
                 let title_match = item.job.title.to_lowercase().contains(&kw_lower)
@@ -553,14 +685,36 @@ impl IntelligenceService {
                     .unwrap_or(true);
                 title_match && city_match
             })
-            .take(30)
+            .collect();
+
+        // 优先采样有完整 JD 正文和技能标签的岗位，避免空正文卡片挤占样本配额
+        matched_jobs.sort_by(|a, b| {
+            let a_desc = a.job.description.trim().len();
+            let b_desc = b.job.description.trim().len();
+            let a_has_desc = a_desc > 0;
+            let b_has_desc = b_desc > 0;
+            b_has_desc
+                .cmp(&a_has_desc)
+                .then_with(|| b_desc.cmp(&a_desc))
+                .then_with(|| b.job.skills.len().cmp(&a.job.skills.len()))
+        });
+
+        let mut jd_samples: Vec<String> = matched_jobs
+            .into_iter()
+            .take(20)
             .map(|item| {
+                let desc: String = item.job.description.chars().take(800).collect();
+                let desc_part = if desc.trim().is_empty() {
+                    "（仅列表摘要，暂无完整 JD 正文）"
+                } else {
+                    desc.trim()
+                };
                 format!(
                     "【{} @ {} | 技能：{}】\n{}",
                     item.job.title,
                     item.job.company,
                     item.job.skills.join(", "),
-                    item.job.description
+                    desc_part
                 )
             })
             .collect();
@@ -568,7 +722,8 @@ impl IntelligenceService {
         for extra in input.extra_jds {
             let trimmed = extra.trim();
             if !trimmed.is_empty() {
-                jd_samples.push(format!("【用户补充 JD】\n{trimmed}"));
+                let snippet: String = trimmed.chars().take(1200).collect();
+                jd_samples.push(format!("【用户补充 JD】\n{snippet}"));
             }
         }
 
@@ -579,6 +734,16 @@ impl IntelligenceService {
             .as_ref()
             .map(|r| r.structured.skills.clone())
             .unwrap_or_default();
+
+        on_progress(SkillMapProgress::new(
+            "sampling",
+            32,
+            if sample_count > 0 {
+                format!("已聚合 {sample_count} 份 JD 样本与简历技能，准备调用 AI 提炼能力画像...")
+            } else {
+                "本地暂无匹配样本，将结合市场主流要求生成能力画像...".to_string()
+            },
+        ));
 
         let (provider, model_id, provider_info) = self.ai.resolve_default_provider()?;
         let sample_section = if jd_samples.is_empty() {
@@ -591,6 +756,15 @@ impl IntelligenceService {
                 jd_samples.join("\n\n---\n\n")
             )
         };
+
+        on_progress(SkillMapProgress::new(
+            "calling_ai",
+            50,
+            format!(
+                "正在调用 AI 模型（{model_id}）归纳核心能力标签与过滤不合理要求（通常需 10~30 秒，最长等待 {} 秒）...",
+                SKILL_MAP_TIMEOUT.as_secs()
+            ),
+        ));
 
         let req = ChatRequest {
             model: model_id,
@@ -606,14 +780,41 @@ impl IntelligenceService {
                     }
                 )),
             ],
-            max_tokens: Some(3072),
+            max_tokens: None,
             temperature: Some(0.2),
             json_mode: true,
         };
 
-        let (payload, used_model) = chat_json::<SkillMapAiPayload>(provider.as_ref(), req)
-            .await
-            .map_err(|e| AppErrorPayload::from_ai(&e, Some(&provider_info)))?;
+        let (payload, used_model) = match tokio::time::timeout(
+            SKILL_MAP_TIMEOUT,
+            chat_json::<SkillMapAiPayload>(provider.as_ref(), req),
+        )
+        .await
+        {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(e)) => {
+                let err = AppErrorPayload::from_ai(&e, Some(&provider_info));
+                on_progress(SkillMapProgress::new("error", 100, err.message.clone()));
+                return Err(err);
+            }
+            Err(_) => {
+                let err = AppErrorPayload::new(
+                    "ai.timeout",
+                    format!(
+                        "AI 生成能力画像超过 {} 秒超时（当前模型响应较慢或为推理模型），请重试或换用更快的模型。",
+                        SKILL_MAP_TIMEOUT.as_secs()
+                    ),
+                );
+                on_progress(SkillMapProgress::new("error", 100, err.message.clone()));
+                return Err(err);
+            }
+        };
+
+        on_progress(SkillMapProgress::new(
+            "saving",
+            90,
+            "AI 分析完成，正在保存能力画像报告...",
+        ));
 
         let report = SkillMapReport {
             id: Uuid::new_v4().to_string(),
@@ -627,6 +828,13 @@ impl IntelligenceService {
             created_at: now_unix(),
         };
         self.skill_map_repo.save(&report)?;
+
+        on_progress(SkillMapProgress::new(
+            "done",
+            100,
+            "岗位能力画像已生成！",
+        ));
+
         Ok(report)
     }
 
@@ -684,7 +892,7 @@ impl IntelligenceService {
                     skills.join(", ")
                 )),
             ],
-            max_tokens: Some(4096),
+            max_tokens: None,
             temperature: Some(0.3),
             json_mode: true,
         };
@@ -805,7 +1013,7 @@ impl IntelligenceService {
                     }
                 )),
             ],
-            max_tokens: Some(3072),
+            max_tokens: None,
             temperature: Some(0.2),
             json_mode: true,
         };

@@ -158,6 +158,8 @@ struct GeminiRespContent {
 #[derive(Deserialize)]
 struct GeminiRespPart {
     text: Option<String>,
+    #[serde(default)]
+    thought: bool,
 }
 
 #[derive(Deserialize)]
@@ -234,9 +236,16 @@ impl AiProvider for GeminiProvider {
             ));
         }
 
+        let truncated = candidate.finish_reason.as_deref() == Some("MAX_TOKENS");
         let content: String = candidate
             .content
-            .map(|c| c.parts.into_iter().filter_map(|p| p.text).collect())
+            .map(|c| {
+                c.parts
+                    .into_iter()
+                    .filter(|p| !p.thought)
+                    .filter_map(|p| p.text)
+                    .collect()
+            })
             .unwrap_or_default();
 
         Ok(ChatResponse {
@@ -246,6 +255,7 @@ impl AiProvider for GeminiProvider {
                 prompt_tokens: u.prompt_token_count,
                 completion_tokens: u.candidates_token_count,
             }),
+            truncated,
         })
     }
 
@@ -406,7 +416,13 @@ fn parse_gemini_sse(data: &str) -> Option<Result<ChatChunk, AiError>> {
         }
         let delta: String = candidate
             .content
-            .map(|c| c.parts.into_iter().filter_map(|p| p.text).collect())
+            .map(|c| {
+                c.parts
+                    .into_iter()
+                    .filter(|p| !p.thought)
+                    .filter_map(|p| p.text)
+                    .collect()
+            })
             .unwrap_or_default();
         let done = candidate.finish_reason.is_some();
         if !delta.is_empty() || done || usage.is_some() {

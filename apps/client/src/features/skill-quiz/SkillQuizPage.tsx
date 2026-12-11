@@ -114,6 +114,25 @@ function scoreColorVar(score: number): string {
   return "var(--danger)";
 }
 
+function scoreBadgeClass(score: number): string {
+  if (score >= 80) return "status-ok";
+  if (score >= 60) return "badge-warn";
+  return "status-error";
+}
+
+function scrollPageToTop() {
+  if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+    const doScroll = () => window.scrollTo({ top: 0, behavior: "smooth" });
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(doScroll);
+      });
+    } else {
+      doScroll();
+    }
+  }
+}
+
 export function SkillQuizPage({ initialSkills, onOpenModelSettings }: SkillQuizPageProps) {
   const initialSkillsKey = initialSkills?.join(",") ?? "";
   const [skillsInput, setSkillsInput] = useState(initialSkills?.join(", ") ?? "");
@@ -232,6 +251,7 @@ export function SkillQuizPage({ initialSkills, onOpenModelSettings }: SkillQuizP
     setActiveQuiz(quiz);
     setActiveAttempt(null);
     setDrafts(buildInitialDrafts(quiz.questions));
+    scrollPageToTop();
   };
 
   const handleViewAttempt = (attempt: QuizAttemptReport) => {
@@ -241,6 +261,7 @@ export function SkillQuizPage({ initialSkills, onOpenModelSettings }: SkillQuizP
     if (matchedQuiz) {
       setActiveQuiz(matchedQuiz);
     }
+    scrollPageToTop();
   };
 
   const updateDraft = (questionId: string, updater: (prev: AnswerDraft) => AnswerDraft) => {
@@ -953,7 +974,9 @@ export function SkillQuizPage({ initialSkills, onOpenModelSettings }: SkillQuizP
                       </span>
                       <span className="badge">{q.questions.length} 题</span>
                       {latestAttempt && (
-                        <span className="badge status-ok">最近 {latestAttempt.total_score} 分</span>
+                        <span className={`badge ${scoreBadgeClass(latestAttempt.total_score)}`}>
+                          最近 {latestAttempt.total_score} 分
+                        </span>
                       )}
                     </div>
                     <div className="muted" style={{ fontSize: "0.8rem" }}>
@@ -1024,7 +1047,9 @@ export function SkillQuizPage({ initialSkills, onOpenModelSettings }: SkillQuizP
                     <div>
                       <div className="config-title-row">
                         <strong>{quizTitle}</strong>
-                        <span className="badge badge-accent">{attempt.total_score} 分</span>
+                        <span className={`badge ${scoreBadgeClass(attempt.total_score)}`}>
+                          {attempt.total_score} 分
+                        </span>
                         {delta !== null && (
                           <span
                             className={`badge ${

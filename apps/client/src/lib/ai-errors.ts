@@ -87,6 +87,17 @@ export function toFriendlyAiError(err: AppErrorPayload, provider?: ProviderInfo)
         action: "retry",
         actionLabel: "重试",
       };
+    case "ai.invalid_response": {
+      const detail = err.message?.trim();
+      return {
+        title: "AI 返回结果格式异常",
+        suggestion: detail
+          ? `模型本次返回的内容不是完整的结构化数据（可能是输出过长被截断或格式有误）。点击「重试」通常即可恢复，也可尝试切换更稳定的模型。（详情：${detail}）`
+          : "模型本次返回的内容不是完整的结构化数据（可能是输出过长被截断或格式有误）。点击「重试」通常即可恢复，也可尝试切换更稳定的模型。",
+        action: "retry",
+        actionLabel: "重试",
+      };
+    }
     case "secret.store_error":
       return {
         title: "无法从系统钥匙串读取已保存的 API Key",

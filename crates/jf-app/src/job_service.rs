@@ -114,6 +114,32 @@ impl JobService {
             .map_err(map_source_error)
     }
 
+    pub async fn open_job_page(&self, job_id: &str) -> Result<(), AppErrorPayload> {
+        let stored = self
+            .job_repo
+            .get(job_id)?
+            .ok_or_else(|| AppErrorPayload::new("core.not_found", format!("job {job_id}")))?;
+        let url = stored.job.url.trim();
+        if !url.starts_with("https://") {
+            return Err(AppErrorPayload::new(
+                "core.invalid_input",
+                "该职位未附带有效的原平台 https 链接",
+            ));
+        }
+        let window_title = if stored.job.company.trim().is_empty() {
+            format!("{} — JobFinder 内置浏览器", stored.job.title)
+        } else {
+            format!(
+                "{} · {} — JobFinder 内置浏览器",
+                stored.job.title, stored.job.company
+            )
+        };
+        self.browser
+            .open_job_page(url, Some(&window_title))
+            .await
+            .map_err(map_source_error)
+    }
+
     pub async fn check_session(&self, source_id: &str) -> Result<SessionStatus, AppErrorPayload> {
         let src = self.sources.get(source_id).ok_or_else(|| {
             AppErrorPayload::new("core.not_found", format!("unknown source {source_id}"))
@@ -270,7 +296,9 @@ impl JobService {
             if !fresh.job.title.trim().is_empty() {
                 merged.job.title = fresh.job.title;
             }
-            if !fresh.job.company.trim().is_empty() {
+            if !fresh.job.company.trim().is_empty()
+                && !jf_sources::boss::is_suspicious_company(&fresh.job.company, &merged.job.title)
+            {
                 merged.job.company = fresh.job.company;
             }
             if !fresh.job.city.trim().is_empty() {
@@ -391,7 +419,8 @@ impl JobService {
         let mut seen_dedup = HashSet::new();
         let mut scored: Vec<ScoredJob> = Vec::new();
 
-        for item in jobs {
+        for mut item in jobs {
+            sanitize_stored_job(&mut item);
             if !seen_dedup.insert(item.dedup_key.clone()) {
                 continue;
             }
@@ -487,6 +516,52 @@ fn map_source_error(err: SourceError) -> AppErrorPayload {
         ),
         SourceError::Parse(msg) => AppErrorPayload::new("source.parse_error", msg),
         SourceError::Browser(msg) => AppErrorPayload::new("source.browser_error", msg),
+    }
+}
+
+fn sanitize_stored_job(item: &mut StoredJob) {
+    // 清理旧缓存中可能混入标题的 BOSS 私用区加密薪资字符
+    if let Some(pua_idx) = item
+        .job
+        .title
+        .char_indices()
+        .find(|&(_, c)| ('\u{E000}'..='\u{F8FF}').contains(&c))
+        .map(|(i, _)| i)
+    {
+        let cleaned = item.job.title[..pua_idx].trim();
+        if !cleaned.is_empty() {
+            item.job.title = cleaned.to_string();
+        }
+    }
+
+    // 清理旧缓存中被详情页误覆盖为 "职位名\n薪资" 的异常公司名
+    if jf_sources::boss::is_suspicious_company(&item.job.company, &item.job.title)
+        && item.job.company.contains('\n')
+    {
+        item.job.company = "未知公司（见原站）".to_string();
+    }
+
+    // 去重 skills 与 benefits（保序）
+    let mut seen_skills = HashSet::new();
+    item.job.skills.retain(|s| {
+        let t = s.trim();
+        !t.is_empty() && seen_skills.insert(t.to_lowercase())
+    });
+    let mut seen_benefits = HashSet::new();
+    item.benefits.retain(|b| {
+        let t = b.trim();
+        !t.is_empty() && seen_benefits.insert(t.to_lowercase())
+    });
+
+    // 清理 hr_name 中重复拼接的 hr_active
+    if let (Some(name), Some(active)) = (item.hr_name.as_deref(), item.hr_active.as_deref()) {
+        let active_trimmed = active.trim();
+        if !active_trimmed.is_empty() && name.contains(active_trimmed) {
+            let cleaned = name.replace(active_trimmed, "").trim().to_string();
+            if !cleaned.is_empty() {
+                item.hr_name = Some(cleaned);
+            }
+        }
     }
 }
 

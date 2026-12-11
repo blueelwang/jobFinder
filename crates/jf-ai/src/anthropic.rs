@@ -14,7 +14,7 @@ use crate::sse::SseParser;
 use crate::types::{ChatChunk, ChatRequest, ChatResponse, ModelOption, Role, Usage};
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const DEFAULT_MAX_TOKENS: u32 = 1024;
+const DEFAULT_MAX_TOKENS: u32 = 8192;
 
 #[derive(Clone)]
 pub struct AnthropicProvider {
@@ -103,6 +103,7 @@ struct AnthropicResponse {
     model: String,
     #[serde(default)]
     content: Vec<AnthropicContentBlock>,
+    stop_reason: Option<String>,
     usage: Option<AnthropicUsage>,
 }
 
@@ -158,6 +159,7 @@ impl AiProvider for AnthropicProvider {
         let parsed: AnthropicResponse = serde_json::from_str(&text)
             .map_err(|_| AiError::new(AiErrorKind::InvalidResponse, "invalid anthropic json"))?;
 
+        let truncated = parsed.stop_reason.as_deref() == Some("max_tokens");
         let content: String = parsed
             .content
             .into_iter()
@@ -176,6 +178,7 @@ impl AiProvider for AnthropicProvider {
                 prompt_tokens: u.input_tokens,
                 completion_tokens: u.output_tokens,
             }),
+            truncated,
         })
     }
 

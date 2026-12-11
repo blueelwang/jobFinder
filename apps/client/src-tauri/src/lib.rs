@@ -196,14 +196,26 @@ fn job_mark(
     app.job_mark(input)
 }
 
+#[tauri::command]
+async fn job_open_in_platform(
+    app: State<'_, AppFacade>,
+    job_id: String,
+) -> Result<(), AppErrorPayload> {
+    app.job_open_in_platform(&job_id).await
+}
+
 // ---------- resume-review & job-insight ----------
 
 #[tauri::command]
 async fn resume_review(
+    app_handle: AppHandle,
     app: State<'_, AppFacade>,
     input: ResumeReviewInput,
 ) -> Result<ResumeReviewResponse, AppErrorPayload> {
-    app.resume_review(input).await
+    app.resume_review_with_progress(input, move |progress| {
+        let _ = app_handle.emit("resume-review-progress", &progress);
+    })
+    .await
 }
 
 #[tauri::command]
@@ -237,10 +249,14 @@ fn job_insight_latest(
 
 #[tauri::command]
 async fn skill_map_generate(
+    app_handle: AppHandle,
     app: State<'_, AppFacade>,
     input: SkillMapInput,
 ) -> Result<SkillMapReport, AppErrorPayload> {
-    app.skill_map_generate(input).await
+    app.skill_map_generate_with_progress(input, move |progress| {
+        let _ = app_handle.emit("skill-map-progress", &progress);
+    })
+    .await
 }
 
 #[tauri::command]
@@ -320,6 +336,7 @@ pub fn run() {
             jobs_import_manual,
             job_detail,
             job_mark,
+            job_open_in_platform,
             resume_review,
             resume_review_history,
             job_analyze,

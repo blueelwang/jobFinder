@@ -12,6 +12,7 @@ vi.mock("../../lib/api", async () => {
     prefsSet: vi.fn(),
     pickResumeFile: vi.fn(),
     listenResumeImportProgress: vi.fn().mockResolvedValue(() => {}),
+    listenResumeReviewProgress: vi.fn().mockResolvedValue(() => {}),
     profileImportResumeFile: vi.fn(),
     profileImportResumeText: vi.fn(),
     profileUpdateResume: vi.fn(),
@@ -116,6 +117,7 @@ describe("ProfilePage & ResumeReviewPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.listenResumeImportProgress).mockResolvedValue(() => {});
+    vi.mocked(api.listenResumeReviewProgress).mockResolvedValue(() => {});
   });
 
   afterEach(() => {
@@ -327,6 +329,64 @@ describe("ProfilePage & ResumeReviewPage", () => {
     await waitFor(() => {
       expect(screen.getByText("简历导入成功")).toBeInTheDocument();
       expect(screen.queryByRole("progressbar", { name: "简历解析进度" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("ResumeReviewPage renders live progress bar while diagnosing resume", async () => {
+    vi.mocked(api.resumeReviewHistory).mockResolvedValue([]);
+    const progressRef: { current: ((p: api.ResumeReviewProgress) => void) | null } = {
+      current: null,
+    };
+    vi.mocked(api.listenResumeReviewProgress).mockImplementation(async (handler) => {
+      progressRef.current = handler;
+      return () => {};
+    });
+
+    let resolveReview!: (val: api.ResumeReviewResponse) => void;
+    vi.mocked(api.resumeReview).mockImplementation(
+      () =>
+        new Promise<api.ResumeReviewResponse>((resolve) => {
+          resolveReview = resolve;
+        }),
+    );
+
+    render(<ResumeReviewPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("还没有简历诊断报告")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "开始 AI 简历诊断" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("progressbar", { name: "AI 简历诊断进度" })).toBeInTheDocument();
+    });
+
+    act(() => {
+      progressRef.current?.({
+        stage: "calling_ai",
+        percent: 50,
+        message: "正在调用 AI 模型（deepseek-chat）从 5 个维度深度诊断简历...",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/正在调用 AI 模型（deepseek-chat）/)).toBeInTheDocument();
+      expect(screen.getByRole("progressbar", { name: "AI 简历诊断进度" })).toHaveAttribute(
+        "aria-valuenow",
+        "50",
+      );
+    });
+
+    act(() => {
+      resolveReview(REVIEW_RESPONSE_NEW);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("多维度评分与点评")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("progressbar", { name: "AI 简历诊断进度" }),
+      ).not.toBeInTheDocument();
     });
   });
 });

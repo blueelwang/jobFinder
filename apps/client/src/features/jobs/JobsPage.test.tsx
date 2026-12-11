@@ -15,6 +15,7 @@ vi.mock("../../lib/api", async () => {
     jobsSearch: vi.fn(),
     jobsImportManual: vi.fn(),
     jobMark: vi.fn(),
+    jobOpenInPlatform: vi.fn(),
     jobDetail: vi.fn(),
     jobInsightLatest: vi.fn(),
     listenJobAnalyzeProgress: vi.fn().mockResolvedValue(() => {}),
@@ -179,6 +180,7 @@ describe("JobsPage", () => {
     vi.mocked(api.jobInsightLatest).mockResolvedValue(null);
     vi.mocked(api.listenJobAnalyzeProgress).mockResolvedValue(() => {});
     vi.mocked(api.jobAnalyze).mockResolvedValue(SAMPLE_INSIGHT);
+    vi.mocked(api.jobOpenInPlatform).mockResolvedValue(undefined);
     vi.mocked(api.openExternalUrl).mockResolvedValue(undefined);
   });
 
@@ -238,8 +240,16 @@ describe("JobsPage", () => {
       expect(api.jobInsightLatest).toHaveBeenCalledWith("boss:1001");
     });
 
-    // 原平台跳转按钮调用 openExternalUrl
-    const externalBtn = screen.getByRole("button", { name: "去原平台沟通 / 投递 ↗" });
+    // 主按钮在 JobFinder 内置浏览器（移动端唤起原平台 App）中打开原职位页
+    const platformBtn = screen.getByRole("button", { name: "去原平台沟通 / 投递" });
+    expect(platformBtn).toBeEnabled();
+    fireEvent.click(platformBtn);
+    await waitFor(() => {
+      expect(api.jobOpenInPlatform).toHaveBeenCalledWith("boss:1001");
+    });
+
+    // 次要按钮仍支持在系统默认浏览器中打开
+    const externalBtn = screen.getByRole("button", { name: "系统浏览器打开 ↗" });
     expect(externalBtn).toBeEnabled();
     fireEvent.click(externalBtn);
     await waitFor(() => {

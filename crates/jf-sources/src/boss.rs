@@ -66,21 +66,28 @@ pub const SEARCH_EXTRACT_SCRIPT: &str = r##"(() => {
     const idMatch = rawHref.match(/job_detail\/([^./?]+)/);
     const id = idMatch ? idMatch[1] : (card.getAttribute("data-jobid") || "");
     const titleEl = card.querySelector("a.job-name, .job-name");
-    const title = (titleEl?.textContent || "").trim();
+    let title = "";
+    if (titleEl) {
+      const clone = titleEl.cloneNode(true);
+      clone.querySelectorAll(".job-salary, .salary").forEach((n) => n.remove());
+      title = (clone.textContent || "").trim();
+    }
     const company = (card.querySelector(".company-name a, .company-name, .boss-name")?.textContent || "").trim();
     const area = (card.querySelector(".job-area, .company-location")?.textContent || "").trim();
     const salary = (card.querySelector(".job-salary, .salary")?.textContent || "").trim();
     const tagNodes = Array.from(card.querySelectorAll(".job-info .tag-list li, .job-card-left .tag-list li, .tag-list li"));
     const experience = (tagNodes[0]?.textContent || "").trim();
     const education = (tagNodes[1]?.textContent || "").trim();
-    const skills = Array.from(card.querySelectorAll(".job-card-footer .tag-list li"))
-      .map((el) => (el.textContent || "").trim())
-      .filter((t) => t && t !== company && t !== area && t !== experience && t !== education);
+    const skills = Array.from(new Set(
+      Array.from(card.querySelectorAll(".job-card-footer .tag-list li"))
+        .map((el) => (el.textContent || "").trim())
+        .filter((t) => t && t !== company && t !== area && t !== experience && t !== education)
+    ));
     const companyTags = Array.from(card.querySelectorAll(".company-tag-list li"))
       .map((el) => (el.textContent || "").trim())
       .filter(Boolean);
     const benefitsText = (card.querySelector(".info-desc")?.textContent || "").trim();
-    const benefits = benefitsText ? benefitsText.split(/[，,、\s]+/).filter(Boolean) : [];
+    const benefits = Array.from(new Set(benefitsText ? benefitsText.split(/[，,、\s]+/).filter(Boolean) : []));
     const hrName = (card.querySelector(".info-public")?.textContent || "").trim() || null;
     const hrActive = (card.querySelector(".boss-online-tag, .boss-active-time")?.textContent || "").trim() || null;
     return {
@@ -131,15 +138,31 @@ pub const DETAIL_EXTRACT_SCRIPT: &str = r##"(() => {
   const city = (document.querySelector(".text-city, .job-banner .text-desc")?.textContent || "").trim();
   const experience = (document.querySelector(".text-experiece, .text-experience")?.textContent || "").trim();
   const education = (document.querySelector(".text-degree")?.textContent || "").trim();
-  const company = (document.querySelector(".sider-company .company-info a[title], .company-info .name, .sider-company a[ka*='company']")?.textContent || "").trim();
-  const skills = Array.from(document.querySelectorAll(".job-keyword-list li, .job-detail-section .tag-list li"))
-    .map((el) => (el.textContent || "").trim())
-    .filter(Boolean);
-  const benefits = Array.from(document.querySelectorAll(".job-tags span"))
-    .map((el) => (el.textContent || "").trim())
-    .filter(Boolean);
-  const hrName = (document.querySelector(".job-boss-info .name")?.textContent || "").trim() || null;
-  const hrActive = (document.querySelector(".boss-active-time")?.textContent || "").trim() || null;
+  const companyEl = document.querySelector(
+    ".sider-company .company-info a[title], .sider-company a[ka*='company'], .sider-company .company-info a, .job-detail-company .company-name, .company-info a[ka*='company']"
+  );
+  let company = ((companyEl && (companyEl.getAttribute("title") || companyEl.textContent)) || "").trim();
+  if (company && (company === title || (title && company.includes(title) && (company.includes("\n") || (salary && company.includes(salary)))))) {
+    company = "";
+  }
+  const skills = Array.from(new Set(
+    Array.from(document.querySelectorAll(".job-keyword-list li, .job-detail-section .tag-list li"))
+      .map((el) => (el.textContent || "").trim())
+      .filter(Boolean)
+  ));
+  const benefits = Array.from(new Set(
+    Array.from(document.querySelectorAll(".job-tags span"))
+      .map((el) => (el.textContent || "").trim())
+      .filter(Boolean)
+  ));
+  const hrActive = (document.querySelector(".boss-active-time, .boss-online-tag")?.textContent || "").trim() || null;
+  const hrNameEl = document.querySelector(".job-boss-info .name");
+  let hrName = null;
+  if (hrNameEl) {
+    const clone = hrNameEl.cloneNode(true);
+    clone.querySelectorAll(".boss-active-time, .boss-online-tag, i").forEach((n) => n.remove());
+    hrName = (clone.textContent || "").trim() || null;
+  }
   const companySize = (document.querySelector(".sider-company .icon-scale")?.parentElement?.textContent || "").trim() || null;
   const financingStage = (document.querySelector(".sider-company .icon-stage")?.parentElement?.textContent || "").trim() || null;
   const industry = (document.querySelector(".sider-company .icon-industry")?.parentElement?.textContent || "").trim() || null;
@@ -432,9 +455,62 @@ fn sanitize_title(raw: &str) -> String {
     trimmed.to_string()
 }
 
+/// 判断公司名是否是把职位标题+薪资误抓进来的异常值。
+pub fn is_suspicious_company(company: &str, title: &str) -> bool {
+    let c = company.trim();
+    if c.is_empty() {
+        return true;
+    }
+    let t = title.trim();
+    if !t.is_empty() {
+        if c == t {
+            return true;
+        }
+        if c.starts_with(t) && (c.contains('\n') || c.contains("K") || c.contains("k") || c.contains("薪")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 清理 HR 姓名中混入的活跃度后缀（如 `"缪先生 刚刚活跃"` + `"刚刚活跃"` -> `"缪先生"`）。
+fn clean_hr_name(hr_name: Option<String>, hr_active: Option<&str>) -> Option<String> {
+    let raw = normalize_optional_text(hr_name)?;
+    let Some(active) = hr_active.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some(raw);
+    };
+    let cleaned = raw.replace(active, "").trim().to_string();
+    if cleaned.is_empty() {
+        Some(raw)
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn dedup_preserve_order(items: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed.to_lowercase();
+        if seen.insert(key) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
 fn build_stored_job(source_job_id: SourceJobId, raw: RawBossJob, fetched_at: i64) -> StoredJob {
     let title = sanitize_title(&raw.title);
-    let company = raw.company.trim().to_string();
+    let raw_company = raw.company.trim().to_string();
+    let company = if is_suspicious_company(&raw_company, &title) {
+        String::new()
+    } else {
+        raw_company
+    };
     let raw_city_trimmed = raw.city.trim().to_string();
     let (city, district) = split_city_and_district(&raw.city, raw.district);
     let salary = parse_salary(&raw.salary);
@@ -454,18 +530,15 @@ fn build_stored_job(source_job_id: SourceJobId, raw: RawBossJob, fetched_at: i64
     };
     let min_years = parse_min_years(&raw.experience);
     let education = parse_education(&raw.education);
-    let skills: Vec<String> = raw
-        .skills
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s != &company && s != &raw_city_trimmed && s != &city)
-        .collect();
-    let benefits: Vec<String> = raw
-        .benefits
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let skills: Vec<String> = dedup_preserve_order(
+        raw.skills
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != &company && s != &raw_city_trimmed && s != &city),
+    );
+    let benefits: Vec<String> = dedup_preserve_order(raw.benefits);
+    let hr_active = normalize_optional_text(raw.hr_active);
+    let hr_name = clean_hr_name(raw.hr_name, hr_active.as_deref());
     let url = resolve_job_url(&source_job_id, &raw.url);
     let dedup_key = job_dedup_key(&company, &title, &city);
     let id = format!("{SOURCE_ID}:{}", source_job_id.0);
@@ -492,8 +565,8 @@ fn build_stored_job(source_job_id: SourceJobId, raw: RawBossJob, fetched_at: i64
         company_size: normalize_optional_text(raw.company_size),
         financing_stage: normalize_optional_text(raw.financing_stage),
         industry: normalize_optional_text(raw.industry),
-        hr_name: normalize_optional_text(raw.hr_name),
-        hr_active: normalize_optional_text(raw.hr_active),
+        hr_name,
+        hr_active,
         benefits,
         dedup_key,
         fetched_at,
@@ -919,5 +992,29 @@ mod tests {
         assert!(j.salary.is_none());
         assert_eq!(j.salary_note.as_deref(), Some("平台加密，见原站"));
         assert_eq!(j.skills, vec!["Go", "MySQL"]);
+    }
+
+    #[test]
+    fn dedups_benefits_cleans_hr_name_and_rejects_suspicious_company() {
+        let json = r#"{
+            "id": "boss-detail-clean",
+            "title": "python爬虫",
+            "company": "python爬虫\n 15-30K",
+            "city": "北京",
+            "salary": "15-30K",
+            "experience": "经验不限",
+            "education": "大专及以上",
+            "skills": ["Python", "python", "爬虫"],
+            "benefits": ["五险一金", "包住", "五险一金", "包住"],
+            "hr_name": "缪先生 刚刚活跃",
+            "hr_active": "刚刚活跃",
+            "description": "负责分布式爬虫开发"
+        }"#;
+        let stored = parse_detail_payload(&SourceJobId("boss-detail-clean".into()), json).unwrap();
+        assert_eq!(stored.job.company, "");
+        assert_eq!(stored.job.skills, vec!["Python", "爬虫"]);
+        assert_eq!(stored.benefits, vec!["五险一金", "包住"]);
+        assert_eq!(stored.hr_name.as_deref(), Some("缪先生"));
+        assert_eq!(stored.hr_active.as_deref(), Some("刚刚活跃"));
     }
 }

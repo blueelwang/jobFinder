@@ -11,6 +11,7 @@
    - "discriminatory"（年龄、性别、婚育、地域等涉嫌违规/歧视性限制）
    - "vague"（无法衡量的空泛套话，如“抗压能力强”“有狼性”）
 4. 结合用户已具备的技能列表，为每个能力标签标注 user_has（true/false）。
+5. 严格遵守 JSON 语法：frequency_percent 和 required_percent 必须为 0-100 的整数；字符串内部如需引用请使用中文引号「」或“”，避免未转义英文双引号 `"`；tags 精选最核心的 10~18 个能力标签，filtered_out 最多 6 条，确保输出精炼完整不被截断。
 
 严格返回如下 JSON 结构：
 {

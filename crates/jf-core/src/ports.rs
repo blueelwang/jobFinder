@@ -59,6 +59,12 @@ pub trait JobSource: Send + Sync {
 pub trait BrowserPort: Send + Sync {
     /// 打开可见的登录窗口，由用户本人登录。
     async fn open_login(&self, url: &str) -> Result<(), SourceError>;
+    /// 打开原平台职位页面供用户本人沟通/投递：
+    /// - 桌面端：在 JobFinder 内置浏览器窗口中打开（共享已登录会话，不授予 IPC 权限）。
+    /// - 移动端（Android / iOS）：通过系统 App Link / Intent 调起招聘平台原生 App（未安装则回退浏览器）。
+    async fn open_job_page(&self, url: &str, _title: Option<&str>) -> Result<(), SourceError> {
+        self.open_login(url).await
+    }
     /// 加载页面并执行抽取脚本，返回脚本输出的 JSON 字符串。
     async fn load_and_extract(&self, url: &str, script: &str) -> Result<String, SourceError>;
 }

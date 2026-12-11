@@ -6,6 +6,7 @@
 3. verdict 只能取："strongly_recommend" | "worth_trying" | "not_recommended"。
 4. missing_skills[].importance 只能取："hard" | "bonus"。
 5. greeting_draft 是一段 80-150 字的自然、不油腻的打招呼语，供求职者手动复制到原平台发送。
+6. 严格遵守 JSON 语法：字符串内部如需引用原文请优先使用中文引号「」或“”，避免未转义的英文双引号 `"`；每条拆解保持简洁精炼（matched_requirements、missing_skills 各控制在 3~8 条以内），确保输出完整不被截断。
 
 严格返回如下 JSON 结构：
 {

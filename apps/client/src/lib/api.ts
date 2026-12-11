@@ -661,7 +661,28 @@ export async function jobMark(input: {
   return invoke<JobMark[]>("job_mark", { input });
 }
 
+export async function jobOpenInPlatform(jobId: string): Promise<void> {
+  return invoke<void>("job_open_in_platform", { jobId });
+}
+
 // Resume Review & Job Insight
+export interface ResumeReviewProgress {
+  stage: "preparing" | "checking_cache" | "calling_ai" | "saving" | "done" | "error";
+  percent: number;
+  message: string;
+}
+
+export async function listenResumeReviewProgress(
+  handler: (progress: ResumeReviewProgress) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<ResumeReviewProgress>("resume-review-progress", (event) => {
+    handler(event.payload);
+  });
+}
+
 export async function resumeReview(input: {
   target_role?: string;
   job_id?: string;
@@ -704,6 +725,23 @@ export async function jobInsightLatest(jobId: string): Promise<JobInsightRespons
 }
 
 // Skill Map
+export interface SkillMapProgress {
+  stage: "preparing" | "sampling" | "calling_ai" | "saving" | "done" | "error";
+  percent: number;
+  message: string;
+}
+
+export async function listenSkillMapProgress(
+  handler: (progress: SkillMapProgress) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<SkillMapProgress>("skill-map-progress", (event) => {
+    handler(event.payload);
+  });
+}
+
 export async function skillMapGenerate(input: {
   keyword: string;
   city?: string;

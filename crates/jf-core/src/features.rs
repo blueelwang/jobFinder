@@ -1,8 +1,182 @@
 //! 职位仓储、标记、AI 分析结果、能力标签与能力测验领域模型（PRD 4.2 ~ 4.6）。
 
+use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 
 use crate::CoreResult;
+
+pub fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+pub fn de_percent_u8<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct PercentVisitor;
+
+    impl<'de> de::Visitor<'de> for PercentVisitor {
+        type Value = u8;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a 0-100 integer, float, percentage string, or null")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<u8, E> {
+            Ok(0)
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<u8, E> {
+            Ok(0)
+        }
+
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<u8, E> {
+            Ok(u8::try_from(v.min(100)).unwrap_or(100))
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<u8, E> {
+            if v <= 0 {
+                Ok(0)
+            } else {
+                Ok(u8::try_from(v.min(100)).unwrap_or(100))
+            }
+        }
+
+        fn visit_f64<E: de::Error>(self, v: f64) -> Result<u8, E> {
+            if !v.is_finite() || v <= 0.0 {
+                Ok(0)
+            } else {
+                let scaled = if v > 0.0 && v < 1.0 { v * 100.0 } else { v };
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Ok((scaled.round() as u64).min(100) as u8)
+            }
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<u8, E> {
+            let trimmed = s.trim().trim_end_matches('%').trim();
+            if let Ok(v) = trimmed.parse::<f64>() {
+                return self.visit_f64(v);
+            }
+            let num: String = trimmed
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if let Ok(v) = num.parse::<f64>() {
+                self.visit_f64(v)
+            } else {
+                Ok(0)
+            }
+        }
+    }
+
+    deserializer.deserialize_any(PercentVisitor)
+}
+
+pub fn de_u16_default<'de, D>(deserializer: D) -> Result<u16, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct U16Visitor;
+
+    impl<'de> de::Visitor<'de> for U16Visitor {
+        type Value = u16;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a non-negative integer, float, numeric string, or null")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<u16, E> {
+            Ok(0)
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<u16, E> {
+            Ok(0)
+        }
+
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<u16, E> {
+            Ok(u16::try_from(v.min(u64::from(u16::MAX))).unwrap_or(u16::MAX))
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<u16, E> {
+            if v <= 0 {
+                Ok(0)
+            } else {
+                Ok(u16::try_from(v.min(i64::from(u16::MAX))).unwrap_or(u16::MAX))
+            }
+        }
+
+        fn visit_f64<E: de::Error>(self, v: f64) -> Result<u16, E> {
+            if !v.is_finite() || v <= 0.0 {
+                Ok(0)
+            } else {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Ok((v.round() as u64).min(u64::from(u16::MAX)) as u16)
+            }
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<u16, E> {
+            let num: String = s
+                .chars()
+                .skip_while(|c| !c.is_ascii_digit())
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if let Ok(v) = num.parse::<f64>() {
+                self.visit_f64(v)
+            } else {
+                Ok(0)
+            }
+        }
+    }
+
+    deserializer.deserialize_any(U16Visitor)
+}
+
+pub fn de_bool_default<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct BoolVisitor;
+
+    impl<'de> de::Visitor<'de> for BoolVisitor {
+        type Value = bool;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a boolean, string, number, or null")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+
+        fn visit_bool<E: de::Error>(self, v: bool) -> Result<bool, E> {
+            Ok(v)
+        }
+
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<bool, E> {
+            Ok(v != 0)
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<bool, E> {
+            let lower = s.trim().to_ascii_lowercase();
+            Ok(matches!(lower.as_str(), "true" | "1" | "yes" | "是" | "有"))
+        }
+    }
+
+    deserializer.deserialize_any(BoolVisitor)
+}
 use crate::domain::Job;
 use crate::matching::MatchScore;
 
@@ -90,80 +264,107 @@ pub trait JobRepository: Send + Sync {
 
 // ---------- 职位详情 AI 匹配分析（PRD 4.3） ----------
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillGapItem {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub skill: String,
     /// `"hard"`（硬性要求）或 `"bonus"`（加分项）
+    #[serde(default, deserialize_with = "de_null_default")]
     pub importance: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub jd_evidence: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub suggestion: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchedRequirement {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub requirement: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub resume_evidence: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompanyAttractiveness {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub highlights: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub risks: Vec<String>,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub salary_competitiveness: String,
     /// 明确声明模型推断部分仅供参考（PRD 4.3）
+    #[serde(default, deserialize_with = "de_null_default")]
     pub disclaimer: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobInsightResult {
+    #[serde(default, deserialize_with = "de_percent_u8")]
     pub overall_score: u8,
     /// `"strongly_recommend"` | `"worth_trying"` | `"not_recommended"`
+    #[serde(default, deserialize_with = "de_null_default")]
     pub verdict: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub verdict_summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub matched_requirements: Vec<MatchedRequirement>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub missing_skills: Vec<SkillGapItem>,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub company_attractiveness: CompanyAttractiveness,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub career_outlook: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub action_suggestions: Vec<String>,
     /// 供用户一键复制到原平台手动发送（PRD JI-5）
+    #[serde(default)]
     pub greeting_draft: Option<String>,
 }
 
 // ---------- 简历分析（PRD 4.4） ----------
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeDimensionScore {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub dimension: String,
+    #[serde(default, deserialize_with = "de_percent_u8")]
     pub score: u8,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub comment: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeSuggestion {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub section: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub issue: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub original: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub suggested: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub priority: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResumeReviewResult {
+    #[serde(default, deserialize_with = "de_percent_u8")]
     pub overall_score: u8,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub target_role: String,
+    #[serde(default, deserialize_with = "de_percent_u8")]
     pub role_match_score: u8,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub dimensions: Vec<ResumeDimensionScore>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub strengths: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub suggestions: Vec<ResumeSuggestion>,
 }
 
@@ -196,28 +397,36 @@ pub trait AnalysisRepository: Send + Sync {
 
 // ---------- 能力标签（PRD 4.5） ----------
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SkillTagItem {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub name: String,
     /// `"language"` | `"framework"` | `"tool"` | `"domain"` | `"soft_skill"`
+    #[serde(default, deserialize_with = "de_null_default")]
     pub category: String,
     /// 在样本 JD 中的出现占比（0–100）
+    #[serde(default, deserialize_with = "de_percent_u8")]
     pub frequency_percent: u8,
     /// 硬性要求占比（0–100）
+    #[serde(default, deserialize_with = "de_percent_u8")]
     pub required_percent: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub aliases: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub source_job_titles: Vec<String>,
     /// 与用户简历对照结果
+    #[serde(default, deserialize_with = "de_bool_default")]
     pub user_has: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilteredRequirement {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub requirement: String,
     /// `"low_frequency"` | `"level_mismatch"` | `"stack_stuffing"` | `"timeline_conflict"` | `"discriminatory"` | `"vague"`
+    #[serde(default, deserialize_with = "de_null_default")]
     pub reason_type: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub explanation: String,
 }
 
@@ -255,16 +464,21 @@ pub enum QuestionType {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuizQuestion {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub id: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub skill: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub difficulty: String,
     pub kind: QuestionType,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub prompt: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub options: Vec<String>,
     /// 客观题标准答案（如 ["A"] / ["A","C"] / ["true"]）；简答题为参考要点
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_default")]
     pub correct_answers: Vec<String>,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub reference_explanation: String,
 }
 
@@ -303,20 +517,28 @@ pub struct GradedQuestion {
     pub reference_answer: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillMastery {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub skill: String,
     /// 0–100
+    #[serde(default, deserialize_with = "de_percent_u8")]
     pub mastery_percent: u8,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub gap_note: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImprovementStep {
+    #[serde(default, deserialize_with = "de_null_default")]
     pub priority: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub topic: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub learning_path: String,
+    #[serde(default, deserialize_with = "de_null_default")]
     pub resource_types: Vec<String>,
+    #[serde(default, deserialize_with = "de_u16_default")]
     pub estimated_hours: u16,
 }
 
